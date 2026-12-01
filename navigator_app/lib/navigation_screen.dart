@@ -888,7 +888,8 @@ class _NavigationScreenState extends State<NavigationScreen> {
       }
       final route = avoidTolls
           ? options.firstWhere((route) => route.avoidTolls,
-              orElse: () => options.first)
+              orElse: () => throw MapboxApiException(
+                  'Laluan tanpa tol tidak dijumpai. Sila pilih laluan lain.'))
           : options.first;
       setState(() {
         _routeOptions = options;
