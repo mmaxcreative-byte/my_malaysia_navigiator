@@ -199,7 +199,13 @@ String incidentLabel(String type) {
     case 'road_hazard':
       return 'Bahaya di jalan';
     case 'weather':
-      return 'Cuaca buruk / banjir';
+      return 'Cuaca buruk';
+    case 'flood':
+      return 'Jalan dinaiki air';
+    case 'speed_camera':
+      return 'Kamera had laju — patuhi had laju';
+    case 'roadblock':
+      return 'Sekatan jalan raya';
     case 'planned_event':
       return 'Acara di jalan';
     case 'mass_transit':
