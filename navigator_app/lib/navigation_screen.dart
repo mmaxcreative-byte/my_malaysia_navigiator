@@ -1038,15 +1038,14 @@ class _NavigationScreenState extends State<NavigationScreen> {
         return;
       }
       final route = avoidTolls
-          ? options.firstWhere((route) => route.avoidTolls,
+          ? options.firstWhere((route) => route.avoidTolls && !route.hasToll,
               orElse: () => throw MapboxApiException(
                   'Laluan tanpa tol tidak dijumpai. Sila pilih laluan lain.'))
           : options.first;
       setState(() {
         _routeOptions = options;
         _tollQuotes = {
-          if (preview)
-            for (final option in options)
+          for (final option in options)
               if (option.hasToll && option.tollPlazas.isNotEmpty)
                 option: _tollRates.estimate(option),
         };
@@ -1850,21 +1849,20 @@ class _NavigationScreenState extends State<NavigationScreen> {
           ),
         ),
         if (showFuelChip)
-          ActionChip(avatar: const Icon(Icons.star),
-            label: const Text('Lokasi tersimpan'), onPressed: _openSavedPlaces),
-        if (showFuelChip)
           Padding(
             padding: const EdgeInsets.only(top: 8),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: ActionChip(
-                elevation: 2,
-                backgroundColor: scheme.surface,
-                side: BorderSide(color: scheme.outlineVariant),
-                avatar: Icon(Icons.place, color: scheme.primary),
-                label: const Text('Tempat berdekatan'),
-                onPressed: _findNearby,
-              ),
+            child: Wrap(
+              alignment: WrapAlignment.start,
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                ActionChip(avatar: const Icon(Icons.star),
+                  label: const Text('Lokasi tersimpan'),
+                  onPressed: _openSavedPlaces),
+                ActionChip(avatar: const Icon(Icons.place),
+                  label: const Text('Tempat berdekatan'),
+                  onPressed: _findNearby),
+              ],
             ),
           ),
         if (_results.isNotEmpty || _searchMessage != null)
