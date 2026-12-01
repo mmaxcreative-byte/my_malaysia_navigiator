@@ -200,8 +200,10 @@ String incidentLabel(String type) {
       return 'Bahaya di jalan';
     case 'weather':
       return 'Cuaca buruk';
+    case 'flood_risk':
+      return 'Berisiko banjir';
     case 'flood':
-      return 'Jalan dinaiki air';
+      return 'Laporan jalan dinaiki air';
     case 'speed_camera':
       return 'Kamera had laju — patuhi had laju';
     case 'roadblock':
@@ -227,8 +229,11 @@ IconData incidentIcon(String type) {
       return Icons.car_repair;
     case 'road_closure':
       return Icons.block;
-    case 'weather':
+    case 'flood_risk':
+    case 'flood':
       return Icons.flood;
+    case 'weather':
+      return Icons.warning_amber_rounded;
     default:
       return Icons.warning_amber_rounded;
   }
