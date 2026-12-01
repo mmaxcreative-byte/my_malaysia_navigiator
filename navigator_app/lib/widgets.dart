@@ -323,7 +323,7 @@ class TollLabel extends StatelessWidget {
     return FutureBuilder<double?>(
       future: quote,
       builder: (context, snapshot) {
-        final amount = route.avoidTolls ? 0.0 : snapshot.data;
+        final amount = route.avoidTolls && !route.hasToll ? 0.0 : snapshot.data;
         final String label;
         if (amount != null) {
           label = amount == 0
@@ -555,7 +555,7 @@ class ManeuverBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final showLanes = step.lanes.isNotEmpty && distance < 1500;
+    final showLanes = step.lanes.any((lane) => lane.valid) && distance < 1800;
     final hasSignText = step.destinations.isNotEmpty;
     final route = signRoute(step);
 
