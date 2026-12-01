@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -728,6 +730,85 @@ class _NavigationScreenState extends State<NavigationScreen> {
   // ---------------------------------------------------------------------
   // Stesen minyak
   // ---------------------------------------------------------------------
+
+  Future<void> _savePlace(PlaceResult place) async {
+    final kind = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final label in ['Rumah', 'Pejabat', 'Favourite'])
+            ListTile(title: Text(label), onTap: () => Navigator.of(ctx).pop(label)),
+        ],
+      )),
+    );
+    if (!mounted || kind == null) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final entries = prefs.getStringList('saved_places_v6') ?? <String>[];
+      final updated = entries.where((entry) {
+        final item = jsonDecode(entry) as Map;
+        return kind == 'Favourite'
+            ? !(item['kind'] == kind && item['lat'] == place.location.lat &&
+                item['lng'] == place.location.lng)
+            : item['kind'] != kind;
+      }).toList();
+      updated.add(jsonEncode({'kind': kind, 'name': place.name,
+        'address': place.address, 'lat': place.location.lat,
+        'lng': place.location.lng}));
+      final ok = await prefs.setStringList('saved_places_v6', updated);
+      if (mounted) _toast(ok ? 'Lokasi disimpan.' : 'Lokasi gagal disimpan.');
+    } catch (_) {
+      if (mounted) _toast('Lokasi gagal disimpan.');
+    }
+  }
+
+  Future<void> _openSavedPlaces() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final entries = prefs.getStringList('saved_places_v6') ?? <String>[];
+      if (!mounted) return;
+      final chosen = await showModalBottomSheet<PlaceResult>(
+        context: context,
+        showDragHandle: true,
+        builder: (ctx) => StatefulBuilder(builder: (ctx, refresh) => SafeArea(
+          child: ListView(
+            children: [
+              const ListTile(title: Text('Rumah, Pejabat & Favourite'),
+                subtitle: Text('Tekan ikon bintang pada hasil carian untuk menyimpan.')),
+              for (final entry in entries)
+                Builder(builder: (_) {
+                  final item = jsonDecode(entry) as Map;
+                  return ListTile(
+                    leading: const Icon(Icons.star),
+                    title: Text('${item['kind']} · ${item['name']}'),
+                    subtitle: Text(item['address'] as String),
+                    trailing: IconButton(icon: const Icon(Icons.delete_outline),
+                      tooltip: 'Padam lokasi',
+                      onPressed: () async {
+                        final next = entries.where((e) => e != entry).toList();
+                        if (await prefs.setStringList('saved_places_v6', next) &&
+                            ctx.mounted) {
+                          refresh(() => entries.remove(entry));
+                        }
+                      }),
+                    onTap: () => Navigator.of(ctx).pop(PlaceResult(
+                      name: item['name'] as String,
+                      address: item['address'] as String,
+                      location: LatLng((item['lat'] as num).toDouble(),
+                          (item['lng'] as num).toDouble()),
+                    )),
+                  );
+                }),
+            ],
+          ),
+        )),
+      );
+      if (mounted && chosen != null) await _selectPlace(chosen);
+    } catch (_) {
+      if (mounted) _toast('Gagal membuka lokasi tersimpan.');
+    }
+  }
 
   Future<void> _findNearby() async {
     final query = await showModalBottomSheet<String>(
@@ -1769,6 +1850,9 @@ class _NavigationScreenState extends State<NavigationScreen> {
           ),
         ),
         if (showFuelChip)
+          ActionChip(avatar: const Icon(Icons.star),
+            label: const Text('Lokasi tersimpan'), onPressed: _openSavedPlaces),
+        if (showFuelChip)
           Padding(
             padding: const EdgeInsets.only(top: 8),
             child: Align(
@@ -1817,9 +1901,10 @@ class _NavigationScreenState extends State<NavigationScreen> {
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                             ),
-                            trailing: pos == null
-                                ? null
-                                : Text(
+                            trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                              IconButton(icon: const Icon(Icons.star_border),
+                                tooltip: 'Simpan lokasi', onPressed: () => _savePlace(r)),
+                              if (pos != null) Text(
                                     formatDistance(
                                         distanceBetween(pos, r.location)),
                                     style: TextStyle(
@@ -1827,6 +1912,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
                                       fontSize: 12,
                                     ),
                                   ),
+                            ]),
                             onTap: () => _selectPlace(r),
                           );
                         },
