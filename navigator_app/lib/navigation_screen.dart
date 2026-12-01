@@ -111,6 +111,8 @@ class _NavigationScreenState extends State<NavigationScreen> {
   double _remainingDistance = 0;
   double _remainingDuration = 0;
   double? _limitKmh;
+  int _overspeedSamples = 0;
+  DateTime _lastSpeedWarning = DateTime.fromMillisecondsSinceEpoch(0);
   RouteIncident? _incidentAhead;
   double _incidentDist = 0;
   int _offRouteCount = 0;
@@ -929,6 +931,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
     _remainingDuration = route.duration;
     _distToManeuver = route.steps.isNotEmpty ? route.steps.first.distance : 0;
     _offRouteCount = 0;
+    _overspeedSamples = 0;
     _arrived = false;
     _announcedStep = -1;
     _incidentAhead = null;
@@ -1096,6 +1099,21 @@ class _NavigationScreenState extends State<NavigationScreen> {
 
     // Arahan suara untuk belokan.
     final spoke = _announceManeuver(route, idx);
+    final speedLimit = _limitKmh;
+    final reliableSpeed = _accuracy <= 30 && snap.offRoute <= 30;
+    if (reliableSpeed && speedLimit != null && speedLimit > 0 &&
+        _speedKmh.isFinite && _speedKmh > speedLimit + 3) {
+      _overspeedSamples++;
+    } else {
+      _overspeedSamples = 0;
+    }
+    final now = DateTime.now();
+    final speedWarning = !spoke && _overspeedSamples >= 3 &&
+        now.difference(_lastSpeedWarning) >= const Duration(seconds: 45);
+    if (speedWarning) {
+      _lastSpeedWarning = now;
+      _say('Anda melebihi had laju. Sila perlahankan kenderaan.');
+    }
 
     // Insiden di hadapan.
     RouteIncident? nearest;
@@ -1109,7 +1127,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
     }
     _incidentAhead = nearest;
     _incidentDist = nearest == null ? 0.0 : math.max(0.0, nearestDist);
-    if (!spoke &&
+    if (!spoke && !speedWarning &&
         nearest != null &&
         nearestDist < 1200 &&
         _announcedIncidents.add(nearest.geometryIndex)) {
