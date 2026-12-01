@@ -39,6 +39,7 @@ class MapboxApi {
   /// 3. Susun ikut berapa banyak perkataan yang sepadan, kemudian jarak.
   Future<List<PlaceResult>> search(String query, {LatLng? near}) async {
     final tokens = _tokens(query);
+    if (tokens.isEmpty) return [];
     final batches = await Future.wait([
       _forward(query, near: near),
       if (near != null)
@@ -47,9 +48,15 @@ class MapboxApi {
     final scores = <PlaceResult, double>{};
     void addAll(Iterable<PlaceResult> list, {double minScore = 0}) {
       for (final p in list) {
-        if (scores.keys.any((q) => _samePlace(p, q))) continue;
         final sc = _score(p, tokens);
-        scores[p] = sc < minScore ? minScore : sc;
+        final score = sc < minScore ? minScore : sc;
+        final duplicates = scores.keys.where((q) => _samePlace(p, q));
+        if (duplicates.isNotEmpty) {
+          final existing = duplicates.first;
+          if (score > scores[existing]!) scores[existing] = score;
+          continue;
+        }
+        scores[p] = score;
       }
     }
 
@@ -59,7 +66,7 @@ class MapboxApi {
 
     final fullMatch = scores.values.any((sc) => sc >= tokens.length);
     if (tokens.length >= 2 && !fullMatch) {
-      for (final split in const [1, 2]) {
+      for (final split in const [1, 2, 3]) {
         if (tokens.length <= split) break;
         final where = tokens.sublist(tokens.length - split).join(' ');
         final what = tokens.sublist(0, tokens.length - split).join(' ');
@@ -68,7 +75,8 @@ class MapboxApi {
         final nearArea = await _forward(what, near: area.location)
             .catchError((Object _) => <PlaceResult>[]);
         final within = nearArea
-            .where((p) => distanceBetween(p.location, area.location) < 25000)
+            .where((p) => distanceBetween(p.location, area.location) < 25000 &&
+                _score(p, _tokens(what)) == _tokens(what).length)
             .toList();
         if (within.isEmpty) continue;
         // Hasil di kawasan itu dianggap sepadan dengan nama tempat.
@@ -120,7 +128,7 @@ class MapboxApi {
 
   static List<String> _tokens(String q) => q
       .toLowerCase()
-      .split(RegExp(r'[^a-z0-9]+'))
+      .split(RegExp(r'[^\p{L}\p{N}]+', unicode: true))
       .where((t) => t.length >= 2)
       .toList();
 
@@ -131,7 +139,8 @@ class MapboxApi {
   }
 
   static bool _samePlace(PlaceResult a, PlaceResult b) =>
-      a.name == b.name && distanceBetween(a.location, b.location) < 50;
+      a.name.trim().toLowerCase() == b.name.trim().toLowerCase() &&
+      distanceBetween(a.location, b.location) < 50;
 
   /// Cari stesen minyak. Jika [routeAhead] diberi, cari di sepanjang
   /// laluan (lencongan maksimum ~5 minit); jika tidak, cari berhampiran.
@@ -261,6 +270,7 @@ class MapboxApi {
       addOptions(await _routes(points, alternatives: true, liveTraffic: false)
           .catchError((Object _) => <NavRoute>[]));
     }
+    routes.sort((a, b) => a.duration.compareTo(b.duration));
     return routes;
   }
 
