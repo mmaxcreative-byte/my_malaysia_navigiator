@@ -729,6 +729,74 @@ class _NavigationScreenState extends State<NavigationScreen> {
   // Stesen minyak
   // ---------------------------------------------------------------------
 
+  Future<void> _findNearby() async {
+    final query = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            for (final category in const [
+              'Stesen minyak', 'Masjid', 'Surau', 'Kedai makan',
+              'Hotel', 'Hospital', 'Klinik', 'ATM', 'Tandas awam',
+              'Bengkel kereta',
+            ])
+              ListTile(
+                leading: const Icon(Icons.place),
+                title: Text(category),
+                onTap: () => Navigator.of(ctx).pop(category),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || query == null) return;
+    if (query == 'Stesen minyak') {
+      await _findFuel();
+      return;
+    }
+    final pos = _myPos;
+    if (pos == null) {
+      _toast('Menunggu lokasi GPS anda...');
+      return;
+    }
+    try {
+      final list = await _api.search(query, near: pos);
+      if (!mounted) return;
+      list.sort((a, b) => distanceBetween(pos, a.location)
+          .compareTo(distanceBetween(pos, b.location)));
+      final nearby = list.where((p) =>
+          distanceBetween(pos, p.location) <= 25000).toList();
+      if (nearby.isEmpty) {
+        _toast('Tiada hasil berdekatan.');
+        return;
+      }
+      final selected = await showModalBottomSheet<PlaceResult>(
+        context: context,
+        showDragHandle: true,
+        builder: (ctx) => SafeArea(
+          child: ListView(
+            children: [
+              for (final p in nearby)
+                ListTile(
+                  title: Text(p.name),
+                  subtitle: Text(p.address),
+                  trailing: Text(formatDistance(distanceBetween(pos, p.location))),
+                  onTap: () => Navigator.of(ctx).pop(p),
+                ),
+            ],
+          ),
+        ),
+      );
+      if (mounted && selected != null && !_navigating) {
+        await _selectPlace(selected);
+      }
+    } catch (_) {
+      if (mounted) _toast('Carian tempat berdekatan gagal.');
+    }
+  }
+
   Future<void> _findFuel() async {
     final pos = _myPos;
     final route = _route;
@@ -1709,9 +1777,9 @@ class _NavigationScreenState extends State<NavigationScreen> {
                 elevation: 2,
                 backgroundColor: scheme.surface,
                 side: BorderSide(color: scheme.outlineVariant),
-                avatar: Icon(Icons.local_gas_station, color: scheme.primary),
-                label: const Text('Stesen minyak berdekatan'),
-                onPressed: _findFuel,
+                avatar: Icon(Icons.place, color: scheme.primary),
+                label: const Text('Tempat berdekatan'),
+                onPressed: _findNearby,
               ),
             ),
           ),
