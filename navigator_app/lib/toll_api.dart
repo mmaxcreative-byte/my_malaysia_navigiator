@@ -19,7 +19,7 @@ class TollRates {
   Future<List<Map<(String, String), int>>?>? _tables;
 
   Future<double?> estimate(NavRoute route) async {
-    if (route.avoidTolls) return 0;
+    if (route.avoidTolls && !route.hasToll) return 0;
     if (route.tollPlazas.isEmpty || route.tollPlazas.contains(null)) {
       return null;
     }
