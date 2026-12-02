@@ -71,10 +71,12 @@ class MapboxApi {
 
     // Padanan penuh dalam alamat sahaja tidak cukup untuk carian premis:
     // "Bank Islam Banting" mesti memadankan nama bank, bukan hanya alamat.
-    final fullMatch = scores.keys.any((p) =>
-        _score(p, tokens) >= tokens.length &&
-        (tokens.length < 2 ||
-            _tokens(p.name).any((name) => tokens.contains(name))));
+    final fullMatch = scores.keys.any((p) {
+      final words = {..._tokens(p.name), ..._tokens(p.address)};
+      return tokens.every(words.contains) &&
+          (tokens.length < 2 ||
+              _tokens(p.name).any(tokens.contains));
+    });
     if (tokens.length >= 2 && !fullMatch) {
       for (final split in const [1, 2, 3]) {
         if (tokens.length <= split) break;
@@ -136,6 +138,10 @@ class MapboxApi {
     }
   }
 
+  /// Pemarkahan carian digunakan oleh ujian tanpa panggilan API langsung.
+  static double scorePlace(PlaceResult p, String query) =>
+      _score(p, _tokens(query));
+
   static List<String> _tokens(String q) => q
       .toLowerCase()
       .split(RegExp(r'[^\p{L}\p{N}]+', unicode: true))
@@ -144,8 +150,12 @@ class MapboxApi {
 
   /// Bilangan perkataan carian yang ada dalam nama atau alamat.
   static double _score(PlaceResult p, List<String> tokens) {
-    final text = '${p.name} ${p.address}'.toLowerCase();
-    return tokens.where(text.contains).length.toDouble();
+    final nameTokens = _tokens(p.name).toSet();
+    final addressTokens = _tokens(p.address).toSet();
+    // Nama premis diberi keutamaan; elakkan padanan serpihan perkataan.
+    return tokens.where(nameTokens.contains).length.toDouble() * 2 +
+        tokens.where((token) => !nameTokens.contains(token) &&
+            addressTokens.contains(token)).length.toDouble();
   }
 
   static bool _samePlace(PlaceResult a, PlaceResult b) =>
