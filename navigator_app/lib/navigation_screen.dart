@@ -103,6 +103,8 @@ class _NavigationScreenState extends State<NavigationScreen> {
   int _routeRevision = 0;
   List<PlaceResult> _fuelResults = [];
   bool _loadingRoute = false;
+  // Kekalkan pilihan pengguna semasa GPS memerlukan pengiraan semula.
+  bool _preferNoTolls = false;
   bool _showOptionsOnRoute = false;
   bool _navigating = false;
   bool _arrived = false;
@@ -710,6 +712,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
       _showOptionsOnRoute = true;
       _stop = null;
       _route = null;
+      _preferNoTolls = false;
       _routeOptions = [];
       _tollQuotes = {};
       _loadingRoute = false;
@@ -870,8 +873,15 @@ class _NavigationScreenState extends State<NavigationScreen> {
           ),
         ),
       );
-      if (mounted && selected != null && !_navigating) {
-        await _selectPlace(selected);
+      if (mounted && selected != null) {
+        if (_navigating && _destination != null) {
+          setState(() => _stop = selected);
+          await _drawMarkers();
+          _speechPrefix = 'Singgah di ${selected.name}.';
+          await _loadRoute(fit: false);
+        } else {
+          await _selectPlace(selected);
+        }
       }
     } catch (_) {
       if (mounted) _toast('Carian tempat berdekatan gagal.');
@@ -1022,7 +1032,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
     if (!mounted || from == null || dest == null) return;
     final stop = _stop;
     final revision = ++_routeRevision;
-    final avoidTolls = _route?.avoidTolls ?? false;
+    final avoidTolls = _preferNoTolls;
     final preview = !_navigating;
     final points = [from, if (stop != null) stop.location, dest.location];
 
@@ -1074,6 +1084,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
 
   void _setRoute(NavRoute route) {
     _route = route;
+    _preferNoTolls = route.avoidTolls && !route.hasToll;
     _stepIndex = route.steps.length > 1 ? 1 : 0;
     _remainingDistance = route.distance;
     _remainingDuration = route.duration;
@@ -1157,6 +1168,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
       _navigating = false;
       _arrived = false;
       _route = null;
+      _preferNoTolls = false;
       _routeOptions = [];
       _tollQuotes = {};
       _loadingRoute = false;
@@ -1293,7 +1305,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
       _lastReroute = DateTime.now();
       _offRouteCount = 0;
       _say('Mengira semula laluan.');
-      _loadRoute(fit: false);
+      unawaited(_loadRoute(fit: false));
     }
   }
 
