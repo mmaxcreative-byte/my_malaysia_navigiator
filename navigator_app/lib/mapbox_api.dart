@@ -125,7 +125,7 @@ class MapboxApi {
         !scores.keys.any(isPutraHeightsBankIslamPlace)) {
       final official = await _putraHeightsBankIslamAddress();
       if (official != null) {
-        addAll([official], minScore: _areaScore(tokens) + 1);
+        addAll([official], minScore: _areaScore(tokens) + 5);
       }
     }
 
@@ -156,9 +156,11 @@ class MapboxApi {
   static bool isPutraHeightsBankIslamPlace(PlaceResult p) {
     final name = _tokens(p.name).toSet();
     final address = _tokens(p.address).toSet();
+    // Nama dan bandar sahaja boleh merujuk kepada POI yang salah.
+    // Keutamaan diberikan pada nama cawangan yang lengkap atau jalan rasmi.
     return name.containsAll({'bank', 'islam'}) &&
         (name.containsAll({'putra', 'heights'}) ||
-            address.containsAll({'putra', 'heights'}));
+            address.containsAll({'putra', 'mahkota'}));
   }
 
   /// Lokasi anggaran berpandukan alamat rasmi. Hanya pulangkan hasil
