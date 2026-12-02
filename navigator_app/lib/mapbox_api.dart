@@ -187,11 +187,29 @@ class MapboxApi {
     const address =
         '42A Jalan Putra Mahkota 7/7A Putra Heights Subang Jaya Selangor';
     final results = await Future.wait([
+      _geocodeAddress(address).catchError((Object _) => <PlaceResult>[]),
       _forward(address).catchError((Object _) => <PlaceResult>[]),
       _photon(address).catchError((Object _) => <PlaceResult>[]),
     ]);
     return putraHeightsBankIslamFromGeocode(
         results.expand((list) => list));
+  }
+
+  /// Geocoder alamat khas untuk nombor premis/jalan yang tidak muncul
+  /// dalam indeks tempat Search Box.
+  Future<List<PlaceResult>> _geocodeAddress(String address) async {
+    final json = await _getJson(Uri.https(
+      _host,
+      '/search/geocode/v6/forward',
+      {
+        'q': address,
+        'country': 'MY',
+        'types': 'address,street',
+        'limit': '5',
+        'access_token': token,
+      },
+    ));
+    return _parsePlaces(json);
   }
 
   /// Carian OpenStreetMap melalui Photon (percuma, tanpa kunci).
