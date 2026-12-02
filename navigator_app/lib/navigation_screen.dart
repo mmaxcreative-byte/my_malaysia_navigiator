@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:geolocator/geolocator.dart' as geo;
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart' as mb;
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import 'alerts_api.dart';
@@ -50,7 +51,8 @@ class NavigationScreen extends StatefulWidget {
 }
 
 class _NavigationScreenState extends State<NavigationScreen> {
-  final MapboxApi _api = MapboxApi(kMapboxToken);
+  final MapboxApi _api =
+      MapboxApi(kMapboxToken, googlePlacesKey: kGooglePlacesKey);
   final VoiceGuide _voice = VoiceGuide();
   final TollRates _tollRates = TollRates();
 
@@ -82,6 +84,14 @@ class _NavigationScreenState extends State<NavigationScreen> {
   // Carian
   final TextEditingController _searchCtrl = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
+
+  /// Kunci tetap untuk kotak carian: bila jubin laman utama hilang selepas
+  /// huruf pertama ditaip, kotak carian kekal sama (papan kekunci tidak
+  /// tertutup).
+  final GlobalKey _searchBoxKey = GlobalKey(debugLabel: 'searchBox');
+
+  /// Pengguna memilih "Lihat peta" dari laman utama.
+  bool _showMap = false;
   Timer? _debounce;
   int _searchRevision = 0;
   List<PlaceResult> _results = [];
@@ -1295,6 +1305,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
       _routeRevision++;
       _destination = null;
       _showOptionsOnRoute = false;
+      _showMap = false;
       _stop = null;
       _incidentAhead = null;
       _fuelResults = [];
@@ -1521,6 +1532,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
         body: Stack(
           children: [
             Positioned.fill(child: _mapView),
+            if (_homeMode) const Positioned.fill(child: HomeBackground()),
             if (_landscape) ..._buildLandscape() else ..._buildPortrait(),
             if (keyboardVisible)
               Positioned(
@@ -1791,8 +1803,54 @@ class _NavigationScreenState extends State<NavigationScreen> {
     return route.steps[_stepIndex - 1].name.trim();
   }
 
+  /// Laman utama penuh (latar konsep, bukan peta).
+  bool get _homeMode =>
+      !_navigating &&
+      !_arrived &&
+      _route == null &&
+      _destination == null &&
+      !_loadingRoute &&
+      !_showMap;
+
+  /// Buka carian yang sama di Google Maps (pautan luar).
+  Future<void> _openInGoogleMaps(String query) async {
+    final uri = Uri.https('www.google.com', '/maps/search/', {
+      'api': '1',
+      'query': query,
+    });
+    try {
+      final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!ok) _toast('Tidak dapat membuka Google Maps.');
+    } catch (_) {
+      _toast('Tidak dapat membuka Google Maps.');
+    }
+  }
+
+  /// Butang bawah laman utama: tukar ke paparan peta.
+  Widget _buildHomeBottom() {
+    return Center(
+      child: FilledButton.icon(
+        style: FilledButton.styleFrom(
+          backgroundColor: const Color(0xCC13284A),
+          foregroundColor: Colors.white,
+          side: const BorderSide(color: Color(0xFF29467A)),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+        ),
+        onPressed: () {
+          _searchFocus.unfocus();
+          setState(() => _showMap = true);
+          final pos = _myPos;
+          if (pos != null) _flyTo(pos, zoom: 15);
+        },
+        icon: const Icon(Icons.map_rounded),
+        label: const Text('Lihat peta'),
+      ),
+    );
+  }
+
   /// Laju (kiri), nama jalan (tengah) dan butang peta (kanan).
   Widget _buildMapControls() {
+    if (_homeMode) return _buildHomeBottom();
     final recenter = _navigating && !_followUser;
     final road = _currentRoadName;
     final buttons = <Widget>[
@@ -1830,6 +1888,12 @@ class _NavigationScreenState extends State<NavigationScreen> {
           ),
         ),
       ] else ...[
+        if (_showMap && _route == null && _destination == null)
+          MapRoundButton(
+            tooltip: 'Laman utama',
+            icon: Icons.home_rounded,
+            onPressed: () => setState(() => _showMap = false),
+          ),
         MapRoundButton(
           tooltip: 'Tetapan peta',
           icon: switch (_themePref) {
@@ -2018,7 +2082,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
 
   Widget _buildSearch() {
     final scheme = Theme.of(context).colorScheme;
-    final showShortcuts = _searchCtrl.text.isEmpty && _route == null;
+    final showShortcuts = _searchCtrl.text.isEmpty && _homeMode;
     final compactSearch = _landscape;
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -2031,6 +2095,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
           SizedBox(height: compactSearch ? 6 : 10),
         ],
         PanelCard(
+          key: _searchBoxKey,
           padding: EdgeInsets.zero,
           child: TextField(
             controller: _searchCtrl,
@@ -2042,7 +2107,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
             },
             style: TextStyle(color: scheme.onSurface, fontSize: 16),
             decoration: InputDecoration(
-              hintText: 'Cari destinasi, contoh: Bank Islam Banting',
+              hintText: 'Cari destinasi, contoh: Masjid Putrajaya',
               hintStyle: TextStyle(
                 color: scheme.onSurfaceVariant,
                 fontWeight: FontWeight.w600,
@@ -2085,6 +2150,19 @@ class _NavigationScreenState extends State<NavigationScreen> {
           Padding(
             padding: EdgeInsets.only(top: compactSearch ? 6 : 10),
             child: HomeTileRow(tiles: _bottomTiles(), compact: compactSearch),
+          ),
+        if ((_results.isNotEmpty || _searchMessage != null) &&
+            _searchCtrl.text.trim().length >= 3)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: ActionChip(
+                avatar: const Icon(Icons.travel_explore, size: 18),
+                label: const Text('Tidak jumpa? Cari di Google Maps'),
+                onPressed: () => _openInGoogleMaps(_searchCtrl.text.trim()),
+              ),
+            ),
           ),
         if (_results.isNotEmpty || _searchMessage != null)
           Padding(

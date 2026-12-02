@@ -199,6 +199,113 @@ class SkylinePainter extends CustomPainter {
   bool shouldRepaint(covariant SkylinePainter oldDelegate) => false;
 }
 
+/// Latar penuh laman utama (bukan peta): langit malam, bintang dan
+/// lebuh raya bercahaya di bahagian bawah — seperti konsep V6.
+class HomeBackground extends StatelessWidget {
+  const HomeBackground({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return const DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Color(0xFF081633),
+            Color(0xFF0D2552),
+            Color(0xFF173A73),
+            Color(0xFF0A1A38),
+          ],
+          stops: [0, 0.45, 0.78, 1],
+        ),
+      ),
+      child: CustomPaint(painter: _HomeScenePainter(), size: Size.infinite),
+    );
+  }
+}
+
+class _HomeScenePainter extends CustomPainter {
+  const _HomeScenePainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+
+    // Bintang.
+    final star = Paint()..color = const Color(0x99FFFFFF);
+    for (var i = 0; i < 60; i++) {
+      final x = (i * 97 % 1000) / 1000 * w;
+      final y = (i * 53 % 1000) / 1000 * h * 0.55;
+      canvas.drawCircle(Offset(x, y), (i % 3 == 0) ? 1.3 : 0.8, star);
+    }
+
+    // Cahaya ufuk.
+    final horizon = h * 0.80;
+    final glow = Paint()
+      ..shader = const LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [Color(0x00F2A65A), Color(0x55F2A65A), Color(0x00F2A65A)],
+      ).createShader(Rect.fromLTWH(0, horizon - 60, w, 120));
+    canvas.drawRect(Rect.fromLTWH(0, horizon - 60, w, 120), glow);
+
+    // Bukit jauh.
+    final hills = Path()..moveTo(0, horizon);
+    for (var i = 0; i <= 8; i++) {
+      final x = w * i / 8;
+      hills.lineTo(x, horizon - 14 - (i * 37 % 5) * 6);
+    }
+    hills
+      ..lineTo(w, horizon)
+      ..close();
+    canvas.drawPath(hills, Paint()..color = const Color(0xFF0F2547));
+
+    // Bangunan kecil di ufuk.
+    final city = Paint()..color = const Color(0xFF13305E);
+    for (var i = 0; i < 26; i++) {
+      final x = w * i / 26;
+      final bh = 8.0 + (i * 41 % 9) * 4;
+      canvas.drawRect(Rect.fromLTWH(x, horizon - bh, w / 34, bh), city);
+    }
+
+    // Tanah.
+    canvas.drawRect(Rect.fromLTWH(0, horizon, w, h - horizon),
+        Paint()..color = const Color(0xFF0A1A33));
+
+    // Jalan raya perspektif.
+    final road = Path()
+      ..moveTo(w * 0.47, horizon)
+      ..lineTo(w * 0.53, horizon)
+      ..lineTo(w * 0.95, h)
+      ..lineTo(w * 0.05, h)
+      ..close();
+    canvas.drawPath(road, Paint()..color = const Color(0xFF1B2433));
+
+    // Garisan tepi bercahaya.
+    final edge = Paint()
+      ..color = const Color(0xFF7FB2FF)
+      ..strokeWidth = 2
+      ..style = PaintingStyle.stroke;
+    canvas.drawLine(Offset(w * 0.47, horizon), Offset(w * 0.05, h), edge);
+    canvas.drawLine(Offset(w * 0.53, horizon), Offset(w * 0.95, h), edge);
+
+    // Garisan tengah putus-putus.
+    final dash = Paint()
+      ..color = const Color(0xCCFFFFFF)
+      ..strokeWidth = 3;
+    for (var t = 0.05; t < 1; t += 0.12) {
+      final y1 = horizon + (h - horizon) * t;
+      final y2 = horizon + (h - horizon) * (t + 0.05);
+      canvas.drawLine(Offset(w * 0.5, y1), Offset(w * 0.5, y2), dash);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _HomeScenePainter oldDelegate) => false;
+}
+
 /// Grid 4 jubin (Rumah, Pejabat, Favourite, Berdekatan, dll.).
 class HomeTileRow extends StatelessWidget {
   const HomeTileRow({super.key, required this.tiles, this.compact = false});

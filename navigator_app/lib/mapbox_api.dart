@@ -16,9 +16,15 @@ class MapboxApiException implements Exception {
 
 /// Panggilan ke API Mapbox: carian tempat, stesen minyak dan laluan.
 class MapboxApi {
-  MapboxApi(this.token);
+  MapboxApi(this.token, {this.googlePlacesKey = ''});
 
   final String token;
+
+  /// Kunci Google Places API (kosong = tidak digunakan).
+  final String googlePlacesKey;
+
+  /// Kawasan Malaysia untuk carian OpenStreetMap (minLon,minLat,maxLon,maxLat).
+  static const String _malaysiaBbox = '99.6,0.8,119.3,7.4';
 
   static const String _host = 'api.mapbox.com';
 
@@ -42,17 +48,26 @@ class MapboxApi {
     if (tokens.isEmpty) return [];
     // Gunakan carian seluruh Malaysia sebagai sandaran jika cadangan
     // berhampiran gagal atau tidak mempunyai padanan yang cukup.
+    // Tiga sumber serentak: Google Places (jika ada kunci), Mapbox dan
+    // OpenStreetMap. Sumber yang gagal diabaikan.
+    final useGoogle = googlePlacesKey.isNotEmpty;
     final batches = await Future.wait([
+      if (useGoogle)
+        _google(query, near: near).catchError((Object _) => <PlaceResult>[]),
       _forward(query, near: near).catchError((Object _) => <PlaceResult>[]),
       if (near != null)
         _forward(query).catchError((Object _) => <PlaceResult>[]),
+      _photon(query, near: near).catchError((Object _) => <PlaceResult>[]),
     ]);
     // Hasil kosong masih boleh diselamatkan oleh carian kawasan di bawah.
     final scores = <PlaceResult, double>{};
-    void addAll(Iterable<PlaceResult> list, {double minScore = 0}) {
+    void addAll(Iterable<PlaceResult> list,
+        {double minScore = 0, double bonus = 0}) {
       for (final p in list) {
         final sc = _score(p, tokens);
-        final score = sc < minScore ? minScore : sc;
+        final base = sc < minScore ? minScore : sc;
+        // Bonus kecil (contoh hasil Google) hanya untuk memecah seri.
+        final score = base > 0 ? base + bonus : base;
         final duplicates = scores.keys.where((q) => _samePlace(p, q));
         if (duplicates.isNotEmpty) {
           final existing = duplicates.first;
@@ -63,8 +78,8 @@ class MapboxApi {
       }
     }
 
-    for (final b in batches) {
-      addAll(b);
+    for (var i = 0; i < batches.length; i++) {
+      addAll(batches[i], bonus: useGoogle && i == 0 ? 0.5 : 0);
     }
 
     // Padanan penuh dalam alamat sahaja tidak cukup untuk carian premis:
@@ -111,6 +126,135 @@ class MapboxApi {
             .compareTo(distanceBetween(near, b.location));
       });
     return list.take(10).toList();
+  }
+
+  /// Carian OpenStreetMap melalui Photon (percuma, tanpa kunci).
+  Future<List<PlaceResult>> _photon(String query, {LatLng? near}) async {
+    final params = <String, String>{
+      'q': query,
+      'limit': '10',
+      'bbox': _malaysiaBbox,
+    };
+    if (near != null) {
+      params['lat'] = near.lat.toStringAsFixed(5);
+      params['lon'] = near.lng.toStringAsFixed(5);
+    }
+    final json = await _getJson(Uri.https('photon.komoot.io', '/api', params));
+    return parsePhoton(json);
+  }
+
+  /// Tukar jawapan Photon (GeoJSON) kepada senarai tempat di Malaysia.
+  static List<PlaceResult> parsePhoton(Map<String, dynamic> json) {
+    final features = json['features'];
+    if (features is! List) return [];
+    final out = <PlaceResult>[];
+    for (final f in features) {
+      if (f is! Map) continue;
+      final props = f['properties'];
+      final geom = f['geometry'];
+      if (props is! Map || geom is! Map) continue;
+      final cc = props['countrycode'];
+      if (cc is String && cc.toUpperCase() != 'MY') continue;
+      final coords = geom['coordinates'];
+      if (coords is! List ||
+          coords.length < 2 ||
+          coords[0] is! num ||
+          coords[1] is! num) {
+        continue;
+      }
+      String s(Object? v) => v is String ? v.trim() : '';
+      final street = [s(props['housenumber']), s(props['street'])]
+          .where((e) => e.isNotEmpty)
+          .join(' ');
+      final name = s(props['name']).isNotEmpty ? s(props['name']) : street;
+      if (name.isEmpty) continue;
+      final address = <String>{
+        if (street.isNotEmpty && street != name) street,
+        s(props['district']),
+        s(props['city']),
+        s(props['postcode']),
+        s(props['state']),
+      }.where((e) => e.isNotEmpty).join(', ');
+      out.add(PlaceResult(
+        name: name,
+        address: address,
+        location: LatLng(
+          (coords[1] as num).toDouble(),
+          (coords[0] as num).toDouble(),
+        ),
+      ));
+    }
+    return out;
+  }
+
+  /// Carian Google Places API (New) — hanya jika kunci diberi.
+  Future<List<PlaceResult>> _google(String query, {LatLng? near}) async {
+    final body = <String, Object>{
+      'textQuery': query,
+      'regionCode': 'MY',
+      'languageCode': 'ms',
+      'pageSize': 10,
+      if (near != null)
+        'locationBias': {
+          'circle': {
+            'center': {'latitude': near.lat, 'longitude': near.lng},
+            'radius': 50000.0,
+          },
+        },
+    };
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 8);
+    try {
+      final request = await client.postUrl(
+          Uri.https('places.googleapis.com', '/v1/places:searchText'));
+      request.headers
+        ..contentType = ContentType.json
+        ..set('X-Goog-Api-Key', googlePlacesKey)
+        ..set('X-Goog-FieldMask',
+            'places.displayName,places.formattedAddress,places.location');
+      request.write(jsonEncode(body));
+      final response =
+          await request.close().timeout(const Duration(seconds: 12));
+      final text = await response
+          .transform(utf8.decoder)
+          .join()
+          .timeout(const Duration(seconds: 12));
+      if (response.statusCode != 200) return [];
+      final decoded = jsonDecode(text);
+      return decoded is Map<String, dynamic> ? parseGooglePlaces(decoded) : [];
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// Tukar jawapan Google Places (New) kepada senarai tempat.
+  static List<PlaceResult> parseGooglePlaces(Map<String, dynamic> json) {
+    final places = json['places'];
+    if (places is! List) return [];
+    final out = <PlaceResult>[];
+    for (final p in places) {
+      if (p is! Map) continue;
+      final display = p['displayName'];
+      final name = display is Map && display['text'] is String
+          ? (display['text'] as String).trim()
+          : '';
+      final loc = p['location'];
+      if (name.isEmpty ||
+          loc is! Map ||
+          loc['latitude'] is! num ||
+          loc['longitude'] is! num) {
+        continue;
+      }
+      out.add(PlaceResult(
+        name: name,
+        address: (p['formattedAddress'] ?? '').toString(),
+        location: LatLng(
+          (loc['latitude'] as num).toDouble(),
+          (loc['longitude'] as num).toDouble(),
+        ),
+      ));
+    }
+    return out;
   }
 
   Future<List<PlaceResult>> _forward(String query, {LatLng? near}) async {

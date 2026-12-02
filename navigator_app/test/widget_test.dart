@@ -223,4 +223,47 @@ void main() {
     expect(SavedKind.fromId('Favourite'), SavedKind.favourite);
     expect(SavedKind.fromId('lain'), isNull);
   });
+
+  test('hasil OpenStreetMap (Photon): Malaysia sahaja, alamat lengkap', () {
+    final list = MapboxApi.parsePhoton({
+      'features': [
+        {
+          'geometry': {'coordinates': [101.5794, 3.0057]},
+          'properties': {
+            'name': 'Bank Islam',
+            'street': 'Jalan Putra Heights 8/1',
+            'district': 'Putra Heights',
+            'city': 'Subang Jaya',
+            'state': 'Selangor',
+            'countrycode': 'MY',
+          },
+        },
+        {
+          'geometry': {'coordinates': [103.8, 1.3]},
+          'properties': {'name': 'Bank Islam', 'countrycode': 'SG'},
+        },
+        {'geometry': {'coordinates': ['x', 1]}, 'properties': {'name': 'Rosak'}},
+      ],
+    });
+    expect(list.length, 1);
+    expect(list.single.address, contains('Putra Heights'));
+    expect(list.single.location.lat, closeTo(3.0057, 1e-6));
+    expect(MapboxApi.scorePlace(list.single, 'Bank Islam Putra Heights'),
+        greaterThanOrEqualTo(40));
+  });
+
+  test('hasil Google Places (New)', () {
+    final list = MapboxApi.parseGooglePlaces({
+      'places': [
+        {
+          'displayName': {'text': 'Masjid Putra', 'languageCode': 'ms'},
+          'formattedAddress': 'Persiaran Persekutuan, Presint 1, Putrajaya',
+          'location': {'latitude': 2.9360, 'longitude': 101.6894},
+        },
+        {'displayName': {'text': 'Tiada lokasi'}},
+      ],
+    });
+    expect(list.length, 1);
+    expect(list.single.name, 'Masjid Putra');
+  });
 }
