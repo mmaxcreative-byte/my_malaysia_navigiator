@@ -897,26 +897,90 @@ class _NavigationScreenState extends State<NavigationScreen> {
   }
 
   Future<void> _findNearby() async {
+    const nearbyCategories = <(String, IconData)>[
+      ('Stesen minyak', Icons.local_gas_station_rounded),
+      ('Masjid', Icons.mosque_rounded),
+      ('Surau', Icons.mosque_outlined),
+      ('Kedai makan', Icons.restaurant_rounded),
+      ('Hotel', Icons.hotel_rounded),
+      ('Hospital', Icons.local_hospital_rounded),
+      ('Klinik', Icons.medical_services_rounded),
+      ('ATM', Icons.atm_rounded),
+      ('Tandas awam', Icons.wc_rounded),
+      ('Bengkel kereta', Icons.car_repair_rounded),
+    ];
     final query = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          children: [
-            for (final category in const [
-              'Stesen minyak', 'Masjid', 'Surau', 'Kedai makan',
-              'Hotel', 'Hospital', 'Klinik', 'ATM', 'Tandas awam',
-              'Bengkel kereta',
-            ])
-              ListTile(
-                leading: const Icon(Icons.place),
-                title: Text(category),
-                onTap: () => Navigator.of(ctx).pop(category),
-              ),
-          ],
-        ),
-      ),
+      isScrollControlled: true,
+      builder: (ctx) {
+        final colors = Theme.of(ctx).colorScheme;
+        return SafeArea(
+          child: FractionallySizedBox(
+            heightFactor: 0.72,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Terokai berdekatan',
+                          style: Theme.of(ctx).textTheme.titleLarge),
+                      const SizedBox(height: 4),
+                      Text('Pilih tempat yang anda mahu cari.',
+                          style: TextStyle(color: colors.onSurfaceVariant)),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: GridView.builder(
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 18),
+                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 2,
+                      mainAxisSpacing: 9,
+                      crossAxisSpacing: 9,
+                      childAspectRatio: 2.75,
+                    ),
+                    itemCount: nearbyCategories.length,
+                    itemBuilder: (ctx, index) {
+                      final item = nearbyCategories[index];
+                      return Material(
+                        color: colors.surfaceContainerHigh,
+                        borderRadius: BorderRadius.circular(16),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(16),
+                          onTap: () => Navigator.of(ctx).pop(item.$1),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            child: Row(
+                              children: [
+                                Icon(item.$2, color: colors.primary, size: 24),
+                                const SizedBox(width: 9),
+                                Expanded(
+                                  child: Text(item.$1,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
     if (!mounted || query == null) return;
     if (query == 'Stesen minyak') {
@@ -1509,10 +1573,18 @@ class _NavigationScreenState extends State<NavigationScreen> {
         top: 0,
         left: 0,
         right: 0,
+        bottom: _navigating ? null : MediaQuery.viewInsetsOf(context).bottom,
         child: SafeArea(
+          bottom: false,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-            child: _buildTopContent(),
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: SingleChildScrollView(
+                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                child: _buildTopContent(),
+              ),
+            ),
           ),
         ),
       ),
@@ -2029,7 +2101,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
                           child: _homeShortcut(
                             icon: Icons.star_rounded,
                             title: 'Favourite',
-                            onTap: () => _openSavedPlaceKind('Favourite'),
+                            onTap: _openSavedPlaces,
                             scheme: scheme,
                           ),
                         ),
