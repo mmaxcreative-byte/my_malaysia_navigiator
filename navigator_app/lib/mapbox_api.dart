@@ -47,9 +47,7 @@ class MapboxApi {
       if (near != null)
         _forward(query).catchError((Object _) => <PlaceResult>[]),
     ]);
-    if (batches.every((batch) => batch.isEmpty)) {
-      // Jangan hentikan carian: masih mungkin ditemui melalui kawasan.
-    }
+    // Hasil kosong masih boleh diselamatkan oleh carian kawasan di bawah.
     final scores = <PlaceResult, double>{};
     void addAll(Iterable<PlaceResult> list, {double minScore = 0}) {
       for (final p in list) {
@@ -98,6 +96,7 @@ class MapboxApi {
       }
     }
 
+    if (scores.isEmpty) return const [];
     final list = scores.keys.toList()
       ..sort((a, b) {
         final byScore = scores[b]!.compareTo(scores[a]!);
