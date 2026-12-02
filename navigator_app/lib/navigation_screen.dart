@@ -1635,12 +1635,21 @@ class _NavigationScreenState extends State<NavigationScreen> {
         top: 0,
         left: 0,
         width: _panelWidth,
+        bottom: MediaQuery.viewInsetsOf(context).bottom > 0
+            ? MediaQuery.viewInsetsOf(context).bottom
+            : null,
         child: SafeArea(
           right: false,
           bottom: false,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(8, 6, 0, 0),
-            child: _buildTopContent(),
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: SingleChildScrollView(
+                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                child: _buildTopContent(),
+              ),
+            ),
           ),
         ),
       ),
@@ -2012,7 +2021,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
 
   Widget _buildSearch() {
     final scheme = Theme.of(context).colorScheme;
-    final showFuelChip = _searchCtrl.text.isEmpty && _route == null;
+    final showShortcuts = _searchCtrl.text.isEmpty && _route == null;
     final compactSearch = _landscape;
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -2069,7 +2078,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
             ),
           ),
         ),
-        if (showFuelChip)
+        if (showShortcuts)
           Padding(
             padding: const EdgeInsets.only(top: 10),
             child: Material(
