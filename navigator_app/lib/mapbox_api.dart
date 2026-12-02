@@ -40,11 +40,16 @@ class MapboxApi {
   Future<List<PlaceResult>> search(String query, {LatLng? near}) async {
     final tokens = _tokens(query);
     if (tokens.isEmpty) return [];
+    // Gunakan carian seluruh Malaysia sebagai sandaran jika cadangan
+    // berhampiran gagal atau tidak mempunyai padanan yang cukup.
     final batches = await Future.wait([
-      _forward(query, near: near),
+      _forward(query, near: near).catchError((Object _) => <PlaceResult>[]),
       if (near != null)
         _forward(query).catchError((Object _) => <PlaceResult>[]),
     ]);
+    if (batches.every((batch) => batch.isEmpty)) {
+      throw MapboxApiException('Carian tidak tersedia atau tiada hasil. Cuba lagi.');
+    }
     final scores = <PlaceResult, double>{};
     void addAll(Iterable<PlaceResult> list, {double minScore = 0}) {
       for (final p in list) {
@@ -64,7 +69,12 @@ class MapboxApi {
       addAll(b);
     }
 
-    final fullMatch = scores.values.any((sc) => sc >= tokens.length);
+    // Padanan penuh dalam alamat sahaja tidak cukup untuk carian premis:
+    // "Bank Islam Banting" mesti memadankan nama bank, bukan hanya alamat.
+    final fullMatch = scores.keys.any((p) =>
+        _score(p, tokens) >= tokens.length &&
+        (tokens.length < 2 ||
+            _tokens(p.name).any((name) => tokens.contains(name))));
     if (tokens.length >= 2 && !fullMatch) {
       for (final split in const [1, 2, 3]) {
         if (tokens.length <= split) break;
@@ -201,6 +211,13 @@ class MapboxApi {
       final name = (props['name'] ?? '').toString();
       final address =
           (props['full_address'] ?? props['place_formatted'] ?? '').toString();
+      if (name.trim().isEmpty && address.trim().isEmpty) continue;
+      if (coords[0] is! num || coords[1] is! num) continue;
+      final longitude = (coords[0] as num).toDouble();
+      final latitude = (coords[1] as num).toDouble();
+      if (!latitude.isFinite || !longitude.isFinite ||
+          latitude < -90 || latitude > 90 ||
+          longitude < -180 || longitude > 180) continue;
       final brandRaw = props['brand'];
       String? brand;
       if (brandRaw is List && brandRaw.isNotEmpty) {
@@ -214,8 +231,8 @@ class MapboxApi {
         address: address,
         brand: brand,
         location: LatLng(
-          (coords[1] as num).toDouble(),
-          (coords[0] as num).toDouble(),
+          latitude,
+          longitude,
         ),
       ));
     }
@@ -301,7 +318,8 @@ class MapboxApi {
     final result = routes
         .whereType<Map>()
         .map((route) => parseRoute(route, avoidTolls: avoidTolls))
-        .where((route) => route.coordinates.length > 1)
+        .where((route) => route.coordinates.length > 1 &&
+            (!avoidTolls || !route.hasToll))
         .toList();
     if (result.isEmpty) throw MapboxApiException('Laluan tidak dijumpai.');
     return result;
