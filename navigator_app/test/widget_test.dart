@@ -40,6 +40,41 @@ void main() {
         0); // Padanan serpihan tidak dibenarkan.
   });
 
+  test('Bank Islam Putra Heights: alias dan alamat geokod rasmi', () {
+    expect(MapboxApi.isPutraHeightsBankIslamQuery(
+        'Bank Islam Putra Heights'), isTrue);
+    expect(MapboxApi.isPutraHeightsBankIslamQuery(
+        'Bank Islam Malaysia Berhad Putra Heights'), isTrue);
+    expect(MapboxApi.isPutraHeightsBankIslamQuery(
+        'Bank Islam Banting'), isFalse);
+
+    const actual = PlaceResult(
+      name: 'Bank Islam Malaysia Berhad',
+      address: 'Putra Heights, Subang Jaya, Selangor',
+      location: LatLng(3.000, 101.550),
+    );
+    expect(MapboxApi.isPutraHeightsBankIslamPlace(actual), isTrue);
+
+    const matchedStreet = PlaceResult(
+      name: '42A Jalan Putra Mahkota 7/7A',
+      address: 'Putra Heights, Subang Jaya, Selangor',
+      location: LatLng(3.001, 101.551),
+    );
+    const unrelated = PlaceResult(
+      name: 'Bank Islam Tanjung Malim',
+      address: 'Perak',
+      location: LatLng(3.68, 101.52),
+    );
+    expect(MapboxApi.putraHeightsBankIslamFromGeocode(
+        [unrelated]), isNull);
+    final estimated = MapboxApi.putraHeightsBankIslamFromGeocode(
+        [unrelated, matchedStreet]);
+    expect(estimated, isNotNull);
+    expect(estimated!.name, contains('lokasi anggaran'));
+    expect(estimated.address, contains('semak pin sebelum memandu'));
+    expect(estimated.location.lat, matchedStreet.location.lat);
+  });
+
   test('Padanan semua perkataan mengatasi nama yang lebih banyak sepadan', () {
     // Kes sebenar: carian "bank islam tanjung malim" memaparkan cawangan
     // Tanjung Karang di atas cawangan Tanjung Malim.
