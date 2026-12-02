@@ -91,7 +91,7 @@ class MapboxApi {
             .toList();
         if (within.isEmpty) continue;
         // Hasil di kawasan itu dianggap sepadan dengan nama tempat.
-        addAll(within, minScore: tokens.length - 0.5);
+        addAll(within, minScore: _areaScore(tokens));
         break;
       }
     }
@@ -154,15 +154,28 @@ class MapboxApi {
       .where((t) => t.length >= 2)
       .toList();
 
-  /// Bilangan perkataan carian yang ada dalam nama atau alamat.
+  /// Markah padanan:
+  /// 1. Utama: berapa banyak perkataan carian dijumpai (nama ATAU alamat).
+  ///    Hasil yang memadankan SEMUA perkataan sentiasa di atas — contohnya
+  ///    "bank islam tanjung malim" mesti mengatasi cawangan Tanjung Karang
+  ///    yang tiada perkataan "malim".
+  /// 2. Kedua: berapa banyak perkataan itu ada dalam nama premis.
+  /// Padanan serpihan perkataan ("bant" untuk "banting") tidak dikira.
   static double _score(PlaceResult p, List<String> tokens) {
     final nameTokens = _tokens(p.name).toSet();
     final addressTokens = _tokens(p.address).toSet();
-    // Nama premis diberi keutamaan; elakkan padanan serpihan perkataan.
-    return tokens.where(nameTokens.contains).length.toDouble() * 2 +
-        tokens.where((token) => !nameTokens.contains(token) &&
-            addressTokens.contains(token)).length.toDouble();
+    final wanted = tokens.toSet();
+    final covered = wanted
+        .where((t) => nameTokens.contains(t) || addressTokens.contains(t))
+        .length;
+    final inName = wanted.where(nameTokens.contains).length;
+    return covered * 10.0 + inName;
   }
+
+  /// Markah minimum bagi hasil carian kawasan (nama tempat dianggap
+  /// sepadan kerana hasil memang berada di kawasan itu).
+  static double _areaScore(List<String> tokens) =>
+      tokens.toSet().length * 10.0;
 
   static bool _samePlace(PlaceResult a, PlaceResult b) =>
       a.name.trim().toLowerCase() == b.name.trim().toLowerCase() &&

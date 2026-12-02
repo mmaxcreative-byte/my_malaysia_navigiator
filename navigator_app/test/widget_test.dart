@@ -37,6 +37,24 @@ void main() {
         0); // Padanan serpihan tidak dibenarkan.
   });
 
+  test('Padanan semua perkataan mengatasi nama yang lebih banyak sepadan', () {
+    // Kes sebenar: carian "bank islam tanjung malim" memaparkan cawangan
+    // Tanjung Karang di atas cawangan Tanjung Malim.
+    const karang = PlaceResult(
+      name: 'Bank Islam Malaysia Berhad Tanjung Karang',
+      address: '342, Jalan Besar, Tanjung Karang, 45500, Malaysia',
+      location: LatLng(3.42, 101.18),
+    );
+    const malim = PlaceResult(
+      name: 'Bank Islam Malaysia Berhad',
+      address: 'Ground & First Floor, Tanjung Malim, 35900, Malaysia',
+      location: LatLng(3.68, 101.52),
+    );
+    const query = 'bank islam tanjung malim';
+    expect(MapboxApi.scorePlace(malim, query),
+        greaterThan(MapboxApi.scorePlace(karang, query)));
+  });
+
   test('arahan Bahasa Melayu', () {
     expect(instructionFor(_step('turn', 'left', 'Jalan Duta')),
         'Belok kiri ke Jalan Duta');
