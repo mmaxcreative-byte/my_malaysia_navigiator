@@ -48,7 +48,7 @@ class MapboxApi {
         _forward(query).catchError((Object _) => <PlaceResult>[]),
     ]);
     if (batches.every((batch) => batch.isEmpty)) {
-      throw MapboxApiException('Carian tidak tersedia atau tiada hasil. Cuba lagi.');
+      // Jangan hentikan carian: masih mungkin ditemui melalui kawasan.
     }
     final scores = <PlaceResult, double>{};
     void addAll(Iterable<PlaceResult> list, {double minScore = 0}) {
@@ -88,7 +88,8 @@ class MapboxApi {
             .catchError((Object _) => <PlaceResult>[]);
         final within = nearArea
             .where((p) => distanceBetween(p.location, area.location) < 25000 &&
-                _score(p, _tokens(what)) == _tokens(what).length)
+                _tokens(what).every((word) =>
+                    _tokens(p.name).contains(word)))
             .toList();
         if (within.isEmpty) continue;
         // Hasil di kawasan itu dianggap sepadan dengan nama tempat.
