@@ -199,6 +199,22 @@ void main() {
     expect(list.last.isRain, isTrue);
   });
 
+  test('amaran cuaca belum bermula bukan amaran aktif', () {
+    final now = DateTime(2026, 12, 3, 9);
+    final pending = WeatherWarning(
+      title: 'Amaran Hujan',
+      heading: 'Hujan berterusan',
+      text: 'Selangor',
+      instruction: '',
+      issued: DateTime(2026, 12, 3, 8),
+      validFrom: DateTime(2026, 12, 3, 18),
+      validTo: DateTime(2026, 12, 4, 12),
+    );
+    expect(pending.activeAt(now), isFalse);
+    expect(pending.activeAt(DateTime(2026, 12, 3, 20)), isTrue);
+    expect(pending.activeAt(DateTime(2026, 12, 4, 13)), isFalse);
+  });
+
   test('kadar tol: kadar rata MEX & pasangan masuk-keluar', () {
     final table = TollRates.parseTable({
       'routes': [
