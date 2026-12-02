@@ -13,13 +13,21 @@ ThemeData _navigationTheme(Brightness brightness) {
   final isDark = brightness == Brightness.dark;
   final scheme =
       ColorScheme.fromSeed(
-        seedColor: const Color(0xFF1765C1),
+        seedColor: const Color(0xFF087CAC),
         brightness: brightness,
       ).copyWith(
         surface: isDark ? const Color(0xFF152338) : const Color(0xFFF9FBFF),
         surfaceContainerHigh: isDark
             ? const Color(0xFF202F47)
-            : const Color(0xFFEFF4FC),
+            : const Color(0xFFE9F3F8),
+        primary: isDark ? const Color(0xFF55CBED) : const Color(0xFF076E99),
+        onPrimary: isDark ? const Color(0xFF07364C) : const Color(0xFFFFFFFF),
+        primaryContainer: isDark
+            ? const Color(0xFF204D68)
+            : const Color(0xFFD5F4FA),
+        onPrimaryContainer: isDark
+            ? const Color(0xFFC9F7FF)
+            : const Color(0xFF063A56),
       );
   return ThemeData(
     useMaterial3: true,
