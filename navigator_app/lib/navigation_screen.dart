@@ -908,7 +908,8 @@ class _NavigationScreenState extends State<NavigationScreen> {
 
   List<IncidentAhead> _incidentsForAlerts() {
     final route = _route;
-    if (route == null) return const [];
+    if (route == null || route.coordinates.length < 2 ||
+        route.cumulative.isEmpty) return const [];
     final total = route.geometryLength;
     final scale = total > 0 ? route.distance / total : 1.0;
     final pos = _myPos;
@@ -917,6 +918,8 @@ class _NavigationScreenState extends State<NavigationScreen> {
         : 0.0;
     final list = <IncidentAhead>[];
     for (final inc in route.incidents) {
+      if (inc.geometryIndex < 0 ||
+          inc.geometryIndex >= route.cumulative.length) continue;
       final d = (route.cumulative[inc.geometryIndex] - along) * scale;
       if (d < -50) continue; // sudah dilepasi
       list.add(IncidentAhead(inc, math.max(0.0, d)));
