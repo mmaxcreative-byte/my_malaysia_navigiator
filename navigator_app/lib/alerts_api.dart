@@ -31,10 +31,13 @@ class WeatherWarning {
 
   /// Masih berkuat kuasa pada [now].
   bool activeAt(DateTime now) {
+    final from = validFrom ?? issued;
+    if (from != null && now.isBefore(from)) return false;
     final to = validTo;
     if (to != null) return !to.isBefore(now);
-    final from = issued ?? validFrom;
-    return from != null && now.difference(from) < const Duration(hours: 24);
+    if (from == null) return false;
+    final age = now.difference(from);
+    return !age.isNegative && age < const Duration(hours: 24);
   }
 
   static WeatherWarning? fromJson(Object? json) {
