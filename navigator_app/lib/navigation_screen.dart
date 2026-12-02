@@ -239,6 +239,14 @@ class _NavigationScreenState extends State<NavigationScreen> {
           'basemap', 'lightPreset', _night ? 'night' : 'day');
       await style.setStyleImportConfigProperty(
           'basemap', 'show3dObjects', _show3d);
+      // Kekalkan nama jalan, nombor lebuh raya dan POI jelas pada
+      // peta Malaysia; tetapan ini disokong oleh Mapbox Standard.
+      await style.setStyleImportConfigProperty(
+          'basemap', 'showRoadLabels', true);
+      await style.setStyleImportConfigProperty(
+          'basemap', 'showPlaceLabels', true);
+      await style.setStyleImportConfigProperty(
+          'basemap', 'showPointOfInterestLabels', true);
     } catch (_) {}
   }
 
@@ -386,7 +394,8 @@ class _NavigationScreenState extends State<NavigationScreen> {
         mb.CameraOptions(
           center: _pt(p),
           zoom: zoom,
-          pitch: 0,
+          // Paparan 3D ringan apabila pengguna meneliti jalan/POI.
+          pitch: _show3d && zoom >= 15 ? 35 : 0,
           bearing: 0,
           padding: _sidePadding(),
         ),
@@ -419,7 +428,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
         mb.CameraOptions(
           center: _pt(pos),
           zoom: baseZoom + _navigationView.zoomOffset,
-          pitch: 55,
+          pitch: _show3d ? 60 : 0,
           bearing: _heading,
           padding: padding,
         ),
@@ -471,7 +480,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
       case 'severe':
         return _night ? 0xFFFF4E9B : 0xFF8B0000;
       default:
-        return _night ? 0xFFFFE061 : 0xFF00A5D6;
+        return _night ? 0xFF49D8FA : 0xFF00B5E4;
     }
   }
 
@@ -597,18 +606,18 @@ class _NavigationScreenState extends State<NavigationScreen> {
         // Cahaya lembut di sekeliling laluan.
         mb.PolylineAnnotationOptions(
           geometry: all,
-          lineColor: _night ? 0xFFFFE061 : 0xFF00E5FF,
-          lineWidth: 22,
-          lineOpacity: _night ? 0.4 : 0.18,
+          lineColor: _night ? 0xFF54DDF3 : 0xFF25C8EC,
+          lineWidth: 19,
+          lineOpacity: _night ? 0.34 : 0.20,
           lineSortKey: 1,
-          lineBlur: 6,
+          lineBlur: 5,
         ),
         // Garis tepi memisahkan laluan daripada peta.
         mb.PolylineAnnotationOptions(
           geometry: all,
-          lineColor: _night ? 0xFFFFF3B4 : 0xFF005A73,
+          lineColor: _night ? 0xFF073553 : 0xFF073F61,
           lineSortKey: 2,
-          lineWidth: _night ? 15 : 13,
+          lineWidth: _night ? 14 : 12,
         ),
       ];
 
