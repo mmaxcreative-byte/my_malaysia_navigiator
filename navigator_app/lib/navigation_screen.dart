@@ -191,8 +191,11 @@ class _NavigationScreenState extends State<NavigationScreen> {
     }
   }
 
-  Future<void> _applyTheme() async {
+  /// Dipanggil setiap minit oleh pemasa. Hanya lukis semula peta bila
+  /// siang/malam benar-benar bertukar (elak peta berkelip setiap minit).
+  Future<void> _applyTheme({bool force = false}) async {
     final night = _computeNight();
+    if (!force && night == _night) return;
     if (night != _night && mounted) setState(() => _night = night);
     nightMode.value = night;
     await _applyMapLook();
@@ -750,7 +753,14 @@ class _NavigationScreenState extends State<NavigationScreen> {
       final prefs = await SharedPreferences.getInstance();
       final entries = prefs.getStringList('saved_places_v6') ?? <String>[];
       final updated = entries.where((entry) {
-        final item = jsonDecode(entry) as Map;
+        // Buang rekod rosak supaya ia tidak menghalang simpanan baharu.
+        final Object? item;
+        try {
+          item = jsonDecode(entry);
+        } catch (_) {
+          return false;
+        }
+        if (item is! Map) return false;
         return kind == 'Favourite'
             ? !(item['kind'] == kind && item['lat'] == place.location.lat &&
                 item['lng'] == place.location.lng)
@@ -897,17 +907,19 @@ class _NavigationScreenState extends State<NavigationScreen> {
   }
 
   Future<void> _findNearby() async {
-    const nearbyCategories = <(String, IconData)>[
-      ('Stesen minyak', Icons.local_gas_station_rounded),
-      ('Masjid', Icons.mosque_rounded),
-      ('Surau', Icons.mosque_outlined),
-      ('Kedai makan', Icons.restaurant_rounded),
-      ('Hotel', Icons.hotel_rounded),
-      ('Hospital', Icons.local_hospital_rounded),
-      ('Klinik', Icons.medical_services_rounded),
-      ('ATM', Icons.atm_rounded),
-      ('Tandas awam', Icons.wc_rounded),
-      ('Bengkel kereta', Icons.car_repair_rounded),
+    // (label, ikon, kategori Mapbox, carian teks sandaran)
+    const nearbyCategories = <(String, IconData, String, String)>[
+      ('Stesen minyak', Icons.local_gas_station_rounded, 'gas_station',
+          'petrol station'),
+      ('Masjid', Icons.mosque_rounded, 'mosque', 'masjid'),
+      ('Surau', Icons.mosque_outlined, 'mosque', 'surau'),
+      ('Kedai makan', Icons.restaurant_rounded, 'restaurant', 'restoran'),
+      ('Hotel', Icons.hotel_rounded, 'hotel', 'hotel'),
+      ('Hospital', Icons.local_hospital_rounded, 'hospital', 'hospital'),
+      ('Klinik', Icons.medical_services_rounded, 'clinic', 'klinik'),
+      ('ATM', Icons.atm_rounded, 'atm', 'atm'),
+      ('Tandas awam', Icons.wc_rounded, 'toilet', 'tandas awam'),
+      ('Bengkel kereta', Icons.car_repair_rounded, 'car_repair', 'bengkel'),
     ];
     final query = await showModalBottomSheet<String>(
       context: context,
@@ -992,8 +1004,10 @@ class _NavigationScreenState extends State<NavigationScreen> {
       _toast('Menunggu lokasi GPS anda...');
       return;
     }
+    final category = nearbyCategories.firstWhere((c) => c.$1 == query);
     try {
-      final list = await _api.search(query, near: pos);
+      final list = await _api.nearbyCategory(category.$3, category.$4,
+          near: pos);
       if (!mounted) return;
       list.sort((a, b) => distanceBetween(pos, a.location)
           .compareTo(distanceBetween(pos, b.location)));
@@ -1533,7 +1547,15 @@ class _NavigationScreenState extends State<NavigationScreen> {
     return PopScope<void>(
       canPop: !canReturnToSearch,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && canReturnToSearch) unawaited(_cancelRoute());
+        if (didPop || !canReturnToSearch) return;
+        // Semasa memandu, Back hanya menamatkan navigasi dan kembali ke
+        // ringkasan laluan — laluan & destinasi tidak hilang.
+        if (_navigating) {
+          unawaited(_stopNavigation());
+          _toast('Navigasi dihentikan. Tekan Mula untuk sambung.');
+        } else {
+          unawaited(_cancelRoute());
+        }
       },
       child: Scaffold(
         resizeToAvoidBottomInset: false,
@@ -1917,7 +1939,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
                         onSelected: (_) {
                           setState(() => _themePref = t);
                           setSheet(() {});
-                          _applyTheme();
+                          _applyTheme(force: true);
                         },
                       ),
                   ],

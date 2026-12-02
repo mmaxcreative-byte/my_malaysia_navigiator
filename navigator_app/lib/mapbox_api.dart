@@ -207,8 +207,39 @@ class MapboxApi {
     } on MapboxApiException {
       if (near == null) rethrow;
     }
-    // Sandaran: carian teks biasa.
-    return search('stesen minyak petrol', near: near);
+    // Sandaran: carian teks tanpa penapis nama yang ketat (nama stesen
+    // seperti "Petronas Jalan Ampang" tiada perkataan "stesen"/"minyak").
+    final at = near;
+    if (at == null) return const [];
+    return List.of(await _forward('petrol station', near: at));
+  }
+
+  /// Cari tempat berdekatan ikut kategori Mapbox (contoh "restaurant").
+  /// Jika kategori tidak disokong atau kosong, guna carian teks biasa
+  /// tanpa penapis nama ketat — "Restoran Ali" tetap muncul untuk
+  /// "kedai makan".
+  Future<List<PlaceResult>> nearbyCategory(
+    String categoryId,
+    String fallbackQuery, {
+    required LatLng near,
+  }) async {
+    try {
+      final json = await _getJson(Uri.https(
+        _host,
+        '/search/searchbox/v1/category/$categoryId',
+        {
+          'country': 'MY',
+          'limit': '15',
+          'proximity': _lngLat(near),
+          'access_token': token,
+        },
+      ));
+      final list = _parsePlaces(json);
+      if (list.isNotEmpty) return List.of(list);
+    } catch (_) {
+      // Kategori tidak disokong — cuba carian teks di bawah.
+    }
+    return List.of(await _forward(fallbackQuery, near: near));
   }
 
   List<PlaceResult> _parsePlaces(Map<String, dynamic> json) {

@@ -120,11 +120,12 @@ void main() {
     final priced = route(hasToll: true);
     final free = route(avoidTolls: true);
     final unknown = route(hasToll: true);
+    final plain = route();
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
           body: RouteOptionsSheet(
-            options: [priced, free, unknown],
+            options: [priced, free, unknown, plain],
             selected: priced,
             quotes: {priced: Future.value(4.5)},
           ),
@@ -135,6 +136,7 @@ void main() {
     expect(find.text('Anggaran tol kereta • RM 4.50'), findsOneWidget);
     expect(find.text('Tanpa tol • RM 0.00'), findsOneWidget);
     expect(find.text('Bertol • Caj tidak tersedia'), findsOneWidget);
+    expect(find.text('Tiada tol dikesan'), findsOneWidget);
   });
 
   testWidgets('laluan terakhir boleh dipilih di atas bar bawah telefon', (

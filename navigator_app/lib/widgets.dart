@@ -334,7 +334,7 @@ class TollLabel extends StatelessWidget {
         } else {
           label = route.hasToll
               ? 'Bertol • Caj tidak tersedia'
-              : 'Maklumat tol tidak tersedia';
+              : 'Tiada tol dikesan';
         }
         return Text(label);
       },
