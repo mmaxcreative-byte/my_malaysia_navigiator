@@ -1529,6 +1529,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
     final canReturnToSearch = _destination != null ||
         _searchCtrl.text.isNotEmpty ||
         _fuelResults.isNotEmpty;
+    final keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
     return PopScope<void>(
       canPop: !canReturnToSearch,
       onPopInvokedWithResult: (didPop, _) {
@@ -1540,6 +1541,20 @@ class _NavigationScreenState extends State<NavigationScreen> {
           children: [
             Positioned.fill(child: _mapView),
             if (_landscape) ..._buildLandscape() else ..._buildPortrait(),
+            if (keyboardVisible)
+              Positioned(
+                bottom: MediaQuery.viewInsetsOf(context).bottom + 10,
+                right: 14,
+                child: SafeArea(
+                  top: false,
+                  child: FloatingActionButton.small(
+                    heroTag: 'dismiss_keyboard_v6',
+                    tooltip: 'Tutup papan kekunci',
+                    onPressed: () => _searchFocus.unfocus(),
+                    child: const Icon(Icons.keyboard_hide_rounded),
+                  ),
+                ),
+              ),
           ],
         ),
       ),
@@ -1588,7 +1603,8 @@ class _NavigationScreenState extends State<NavigationScreen> {
           ),
         ),
       ),
-      Positioned(
+      if (MediaQuery.viewInsetsOf(context).bottom == 0)
+        Positioned(
         left: 12,
         right: 12,
         bottom: 12,
@@ -1627,7 +1643,8 @@ class _NavigationScreenState extends State<NavigationScreen> {
         ),
       ),
       // Ringkasan perjalanan: kecil di bawah kiri.
-      Positioned(
+      if (MediaQuery.viewInsetsOf(context).bottom == 0)
+        Positioned(
         bottom: 0,
         left: 0,
         width: _panelWidth,
@@ -1640,7 +1657,8 @@ class _NavigationScreenState extends State<NavigationScreen> {
           ),
         ),
       ),
-      Positioned(
+      if (MediaQuery.viewInsetsOf(context).bottom == 0)
+        Positioned(
         right: 12,
         bottom: 12,
         left: _panelWidth + 12,
