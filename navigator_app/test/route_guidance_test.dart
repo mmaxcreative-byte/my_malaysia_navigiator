@@ -183,12 +183,15 @@ void main() {
     );
     await tester.tap(find.text('Buka'));
     await tester.pumpAndSettle();
-    final last = find.widgetWithText(ListTile, 'Laluan 8');
+    final last = find.byKey(const ValueKey('route-option-7'));
     await tester.scrollUntilVisible(last, 220);
-    await tester.drag(find.byType(ListView), const Offset(0, -180));
     await tester.pumpAndSettle();
-    expect(tester.getBottomRight(last).dy, lessThanOrEqualTo(384));
     await tester.tap(last);
+    await tester.pumpAndSettle();
+    // Butang "Guna Laluan Ini" mesti berada di atas bar bawah telefon.
+    final use = find.text('Guna Laluan Ini');
+    expect(tester.getBottomRight(use).dy, lessThanOrEqualTo(384));
+    await tester.tap(use);
     await tester.pumpAndSettle();
     expect(selected, same(routes.last));
     expect(tester.takeException(), isNull);

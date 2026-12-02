@@ -1,0 +1,328 @@
+import 'package:material_ui/material_ui.dart';
+
+/// Palet V6: biru malam + aksen sian (seperti reka bentuk "My Malaysia
+/// Navigator V6").
+class V6 {
+  static const Color bg = Color(0xFF0A1730);
+  static const Color bgTop = Color(0xFF0E2348);
+  static const Color card = Color(0xFF13284A);
+  static const Color cardHigh = Color(0xFF1A3460);
+  static const Color border = Color(0xFF29467A);
+  static const Color accent = Color(0xFF22D3EE);
+  static const Color accentDark = Color(0xFF0E7490);
+  static const Color text = Color(0xFFF1F6FF);
+  static const Color textDim = Color(0xFFA9BBD6);
+  static const Color green = Color(0xFF1E9E52);
+  static const Color greenDark = Color(0xFF137A3E);
+  static const Color laneBlue = Color(0xFF1A73E8);
+  static const Color danger = Color(0xFFE5484D);
+  static const Color warning = Color(0xFFF5A524);
+}
+
+/// Halaman penuh bertema V6 (latar biru malam, butang kembali).
+class V6Page extends StatelessWidget {
+  const V6Page({
+    super.key,
+    required this.title,
+    required this.child,
+    this.bottom,
+  });
+
+  final String title;
+  final Widget child;
+  final Widget? bottom;
+
+  @override
+  Widget build(BuildContext context) {
+    return Theme(
+      data: ThemeData(
+        useMaterial3: true,
+        brightness: Brightness.dark,
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: V6.accent,
+          brightness: Brightness.dark,
+        ).copyWith(
+          surface: V6.card,
+          primary: V6.accent,
+          onPrimary: const Color(0xFF04222B),
+        ),
+        scaffoldBackgroundColor: V6.bg,
+      ),
+      child: Scaffold(
+        backgroundColor: V6.bg,
+        appBar: AppBar(
+          backgroundColor: V6.bg,
+          foregroundColor: V6.text,
+          elevation: 0,
+          scrolledUnderElevation: 0,
+          title: Text(
+            title,
+            style: const TextStyle(
+              fontWeight: FontWeight.w800,
+              fontSize: 21,
+              color: V6.text,
+            ),
+          ),
+        ),
+        body: SafeArea(top: false, child: child),
+        bottomNavigationBar: bottom == null
+            ? null
+            : SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
+                  child: bottom,
+                ),
+              ),
+      ),
+    );
+  }
+}
+
+/// Jubin ikon besar (laman utama & Berdekatan).
+class V6Tile extends StatelessWidget {
+  const V6Tile({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.color = V6.cardHigh,
+    this.iconColor = Colors.white,
+    this.compact = false,
+    this.badge,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final Color color;
+  final Color iconColor;
+  final bool compact;
+
+  /// Bilangan kecil di penjuru (contoh: bilangan amaran aktif).
+  final int? badge;
+
+  @override
+  Widget build(BuildContext context) {
+    final count = badge;
+    return Material(
+      color: color,
+      borderRadius: BorderRadius.circular(compact ? 12 : 16),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(compact ? 12 : 16),
+        onTap: onTap,
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(compact ? 12 : 16),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                Colors.white.withValues(alpha: 0.10),
+                Colors.black.withValues(alpha: 0.10),
+              ],
+            ),
+          ),
+          padding: EdgeInsets.symmetric(
+              vertical: compact ? 6 : 10, horizontal: 4),
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(icon, color: iconColor, size: compact ? 22 : 30),
+                    SizedBox(height: compact ? 3 : 6),
+                    Text(
+                      label,
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: compact ? 10.5 : 12.5,
+                        fontWeight: FontWeight.w700,
+                        height: 1.15,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (count != null && count > 0)
+                Positioned(
+                  top: -4,
+                  right: 0,
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: V6.danger,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      '$count',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Kad senarai V6 (ikon berwarna di kiri).
+class V6ListCard extends StatelessWidget {
+  const V6ListCard({
+    super.key,
+    required this.icon,
+    required this.iconBg,
+    required this.title,
+    this.subtitle,
+    this.detail,
+    this.trailing,
+    this.onTap,
+    this.iconColor = Colors.white,
+    this.highlight = false,
+  });
+
+  final IconData icon;
+  final Color iconBg;
+  final Color iconColor;
+  final String title;
+  final String? subtitle;
+  final String? detail;
+  final Widget? trailing;
+  final VoidCallback? onTap;
+  final bool highlight;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: V6.card,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(
+          color: highlight ? V6.accent : V6.border,
+          width: highlight ? 2 : 1,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 12, 6, 12),
+          child: Row(
+            children: [
+              Container(
+                width: 52,
+                height: 52,
+                decoration: BoxDecoration(
+                  color: iconBg,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(icon, color: iconColor, size: 30),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: V6.text,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 16,
+                      ),
+                    ),
+                    if (subtitle != null && subtitle!.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Text(
+                          subtitle!,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              color: V6.textDim, fontSize: 13.5),
+                        ),
+                      ),
+                    if (detail != null && detail!.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Text(
+                          detail!,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: V6.textDim,
+                            fontSize: 12,
+                            fontStyle: FontStyle.italic,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              if (trailing != null) trailing!,
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Butang utama sian (contoh "Guna Laluan Ini", "Tambah Lokasi").
+class V6PrimaryButton extends StatelessWidget {
+  const V6PrimaryButton({
+    super.key,
+    required this.label,
+    required this.onPressed,
+    this.icon,
+  });
+
+  final String label;
+  final VoidCallback? onPressed;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 54,
+      width: double.infinity,
+      child: FilledButton(
+        style: FilledButton.styleFrom(
+          backgroundColor: V6.accent,
+          foregroundColor: const Color(0xFF04222B),
+          disabledBackgroundColor: V6.cardHigh,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(27),
+          ),
+          textStyle: const TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        onPressed: onPressed,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) ...[Icon(icon), const SizedBox(width: 8)],
+            Text(label),
+          ],
+        ),
+      ),
+    );
+  }
+}

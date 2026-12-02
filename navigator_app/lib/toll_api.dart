@@ -18,6 +18,43 @@ class TollRates {
 
   Future<List<Map<(String, String), int>>?>? _tables;
 
+  /// Jadual kadar (untuk skrin "Kadar Tol Malaysia"). null jika gagal.
+  Future<List<Map<(String, String), int>>?> tables() {
+    final request = _tables ??= _loadTables();
+    return request.then((value) {
+      if (value == null && identical(_tables, request)) _tables = null;
+      return value;
+    });
+  }
+
+  /// Semua nama plaza (masuk & keluar) yang ada dalam jadual, disusun.
+  static List<String> plazaNames(List<Map<(String, String), int>> tables) {
+    final names = <String>{..._flatRates.keys};
+    for (final table in tables) {
+      for (final pair in table.keys) {
+        names
+          ..add(pair.$1)
+          ..add(pair.$2);
+      }
+    }
+    return names.toList()..sort();
+  }
+
+  /// Kadar Kelas 1 (RM) dari plaza [from] ke [to]; null jika tiada data.
+  static double? quote(
+    String from,
+    String to,
+    List<Map<(String, String), int>> tables,
+  ) {
+    final a = _normalize(from);
+    final b = _normalize(to);
+    final flatA = _flatRates[a];
+    // Plaza kadar rata (contoh MEX): caj sama tanpa mengira plaza keluar.
+    if (flatA != null) return flatA / 100;
+    final cents = totalSen([a, b], tables);
+    return cents == null ? null : cents / 100;
+  }
+
   Future<double?> estimate(NavRoute route) async {
     if (route.avoidTolls && !route.hasToll) return 0;
     if (route.tollPlazas.isEmpty || route.tollPlazas.contains(null)) {

@@ -1,6 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -10,14 +8,18 @@ import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart' as mb;
 import 'package:material_ui/material_ui.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+import 'alerts_api.dart';
 import 'app_theme.dart';
 import 'config.dart';
 import 'geo_utils.dart';
 import 'instructions_ms.dart';
 import 'mapbox_api.dart';
 import 'models.dart';
+import 'pages.dart';
 import 'puck.dart';
+import 'saved_places.dart';
 import 'toll_api.dart';
+import 'v6_ui.dart';
 import 'voice.dart';
 import 'widgets.dart';
 
@@ -130,6 +132,10 @@ class _NavigationScreenState extends State<NavigationScreen> {
   final Set<int> _announcedIncidents = {};
   String? _speechPrefix;
 
+  // Amaran
+  int? _dismissedIncident;
+  int _weatherCount = 0;
+
   @override
   void initState() {
     super.initState();
@@ -139,6 +145,17 @@ class _NavigationScreenState extends State<NavigationScreen> {
     _initVoice();
     _keepScreenOn();
     _initLocation();
+    _loadWeatherCount();
+  }
+
+  /// Bilangan amaran cuaca rasmi aktif (lencana pada jubin Amaran).
+  Future<void> _loadWeatherCount() async {
+    try {
+      final list = await WeatherWarnings.fetch();
+      if (mounted) setState(() => _weatherCount = list.length);
+    } catch (_) {
+      // Tidak kritikal.
+    }
   }
 
   @override
@@ -738,264 +755,75 @@ class _NavigationScreenState extends State<NavigationScreen> {
   // ---------------------------------------------------------------------
 
   Future<void> _savePlace(PlaceResult place) async {
-    final kind = await showModalBottomSheet<String>(
+    final kind = await showModalBottomSheet<SavedKind>(
       context: context,
+      showDragHandle: true,
       builder: (ctx) => SafeArea(child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          for (final label in ['Rumah', 'Pejabat', 'Favourite'])
-            ListTile(title: Text(label), onTap: () => Navigator.of(ctx).pop(label)),
+          for (final k in SavedKind.values)
+            ListTile(
+              leading: Icon(switch (k) {
+                SavedKind.home => Icons.home_rounded,
+                SavedKind.work => Icons.work_rounded,
+                SavedKind.favourite => Icons.star_rounded,
+              }),
+              title: Text(k == SavedKind.favourite ? 'Favourite' : k.label),
+              onTap: () => Navigator.of(ctx).pop(k),
+            ),
         ],
       )),
     );
     if (!mounted || kind == null) return;
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final entries = prefs.getStringList('saved_places_v6') ?? <String>[];
-      final updated = entries.where((entry) {
-        // Buang rekod rosak supaya ia tidak menghalang simpanan baharu.
-        final Object? item;
-        try {
-          item = jsonDecode(entry);
-        } catch (_) {
-          return false;
-        }
-        if (item is! Map) return false;
-        return kind == 'Favourite'
-            ? !(item['kind'] == kind && item['lat'] == place.location.lat &&
-                item['lng'] == place.location.lng)
-            : item['kind'] != kind;
-      }).toList();
-      updated.add(jsonEncode({'kind': kind, 'name': place.name,
-        'address': place.address, 'lat': place.location.lat,
-        'lng': place.location.lng}));
-      final ok = await prefs.setStringList('saved_places_v6', updated);
+      final ok = await SavedPlacesStore.save(kind, place);
       if (mounted) _toast(ok ? 'Lokasi disimpan.' : 'Lokasi gagal disimpan.');
     } catch (_) {
       if (mounted) _toast('Lokasi gagal disimpan.');
     }
   }
 
-  Future<void> _openSavedPlaceKind(String kind) async {
+  Future<List<PlaceResult>> _searchPlaces(String q) =>
+      _api.search(q, near: _myPos);
+
+  /// Butang Rumah / Pejabat: terus navigasi jika hanya satu lokasi.
+  Future<void> _openSavedPlaceKind(SavedKind kind) async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final entries = prefs.getStringList('saved_places_v6') ?? <String>[];
-      final matching = <PlaceResult>[];
-      for (final entry in entries) {
-        try {
-          final item = jsonDecode(entry);
-          if (item is! Map || item['kind'] != kind ||
-              item['name'] is! String || item['address'] is! String ||
-              item['lat'] is! num || item['lng'] is! num) continue;
-          matching.add(PlaceResult(
-            name: item['name'] as String,
-            address: item['address'] as String,
-            location: LatLng((item['lat'] as num).toDouble(),
-                (item['lng'] as num).toDouble()),
-          ));
-        } catch (_) {
-          // Abaikan satu rekod rosak tanpa menjejaskan lokasi lain.
-        }
-      }
+      final all = await SavedPlacesStore.load();
+      final matching = all.where((p) => p.kind == kind).toList();
       if (!mounted) return;
-      if (matching.isEmpty) {
-        _toast('Belum ada lokasi $kind. Simpan melalui ikon bintang carian.');
-        return;
-      }
       if (matching.length == 1) {
-        await _selectPlace(matching.single);
+        await _selectPlace(matching.single.place);
         return;
       }
-      final chosen = await showModalBottomSheet<PlaceResult>(
-        context: context,
-        showDragHandle: true,
-        builder: (ctx) => SafeArea(
-          child: ListView(
-            shrinkWrap: true,
-            children: [
-              ListTile(title: Text(kind)),
-              for (final item in matching)
-                ListTile(
-                  title: Text(item.name),
-                  subtitle: Text(item.address),
-                  onTap: () => Navigator.of(ctx).pop(item),
-                ),
-            ],
-          ),
-        ),
-      );
-      if (mounted && chosen != null) await _selectPlace(chosen);
+      if (matching.isEmpty) {
+        _toast('Belum ada lokasi ${kind.label}. Tekan "Tambah Lokasi".');
+      }
+      await _openSavedPlaces(filter: kind);
     } catch (_) {
       if (mounted) _toast('Gagal membaca lokasi tersimpan.');
     }
   }
 
-  Future<void> _openSavedPlaces() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final entries = prefs.getStringList('saved_places_v6') ?? <String>[];
-      final records = <({String raw, String kind, PlaceResult place})>[];
-      for (final entry in entries) {
-        try {
-          final item = jsonDecode(entry);
-          if (item is! Map || item['kind'] is! String ||
-              item['name'] is! String || item['address'] is! String ||
-              item['lat'] is! num || item['lng'] is! num) continue;
-          records.add((
-            raw: entry,
-            kind: item['kind'] as String,
-            place: PlaceResult(
-              name: item['name'] as String,
-              address: item['address'] as String,
-              location: LatLng((item['lat'] as num).toDouble(),
-                  (item['lng'] as num).toDouble()),
-            ),
-          ));
-        } catch (_) {
-          // Rekod lama atau rosak tidak sepatutnya menghalang lokasi lain.
-        }
-      }
-      if (!mounted) return;
-      final chosen = await showModalBottomSheet<PlaceResult>(
-        context: context,
-        showDragHandle: true,
-        builder: (ctx) => StatefulBuilder(
-          builder: (ctx, refresh) => SafeArea(
-            child: ListView(
-              shrinkWrap: true,
-              children: [
-                const ListTile(
-                  title: Text('Rumah, Pejabat & Favourite'),
-                  subtitle: Text('Tekan bintang pada hasil carian untuk simpan.'),
-                ),
-                if (records.isEmpty)
-                  const ListTile(title: Text('Tiada lokasi disimpan')),
-                for (final item in records)
-                  ListTile(
-                    leading: Icon(switch (item.kind) {
-                      'Rumah' => Icons.home_rounded,
-                      'Pejabat' => Icons.work_rounded,
-                      _ => Icons.star_rounded,
-                    }),
-                    title: Text('${item.kind} · ${item.place.name}'),
-                    subtitle: Text(item.place.address),
-                    trailing: IconButton(
-                      icon: const Icon(Icons.delete_outline),
-                      tooltip: 'Padam lokasi',
-                      onPressed: () async {
-                        final next = entries.where((e) => e != item.raw).toList();
-                        if (await prefs.setStringList('saved_places_v6', next) &&
-                            ctx.mounted) {
-                          refresh(() {
-                            entries.remove(item.raw);
-                            records.remove(item);
-                          });
-                        }
-                      },
-                    ),
-                    onTap: () => Navigator.of(ctx).pop(item.place),
-                  ),
-              ],
-            ),
-          ),
+  Future<void> _openSavedPlaces({SavedKind? filter}) async {
+    final chosen = await Navigator.of(context).push<PlaceResult>(
+      MaterialPageRoute(
+        builder: (_) => SavedPlacesPage(
+          search: _searchPlaces,
+          initialFilter: filter,
+          myPos: _myPos,
         ),
-      );
-      if (mounted && chosen != null) await _selectPlace(chosen);
-    } catch (_) {
-      if (mounted) _toast('Gagal membuka lokasi tersimpan.');
-    }
+      ),
+    );
+    if (mounted && chosen != null) await _selectPlace(chosen);
   }
 
   Future<void> _findNearby() async {
-    // (label, ikon, kategori Mapbox, carian teks sandaran)
-    const nearbyCategories = <(String, IconData, String, String)>[
-      ('Stesen minyak', Icons.local_gas_station_rounded, 'gas_station',
-          'petrol station'),
-      ('Masjid', Icons.mosque_rounded, 'mosque', 'masjid'),
-      ('Surau', Icons.mosque_outlined, 'mosque', 'surau'),
-      ('Kedai makan', Icons.restaurant_rounded, 'restaurant', 'restoran'),
-      ('Hotel', Icons.hotel_rounded, 'hotel', 'hotel'),
-      ('Hospital', Icons.local_hospital_rounded, 'hospital', 'hospital'),
-      ('Klinik', Icons.medical_services_rounded, 'clinic', 'klinik'),
-      ('ATM', Icons.atm_rounded, 'atm', 'atm'),
-      ('Tandas awam', Icons.wc_rounded, 'toilet', 'tandas awam'),
-      ('Bengkel kereta', Icons.car_repair_rounded, 'car_repair', 'bengkel'),
-    ];
-    final query = await showModalBottomSheet<String>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (ctx) {
-        final colors = Theme.of(ctx).colorScheme;
-        return SafeArea(
-          child: FractionallySizedBox(
-            heightFactor: 0.72,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Terokai berdekatan',
-                          style: Theme.of(ctx).textTheme.titleLarge),
-                      const SizedBox(height: 4),
-                      Text('Pilih tempat yang anda mahu cari.',
-                          style: TextStyle(color: colors.onSurfaceVariant)),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: GridView.builder(
-                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 18),
-                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 2,
-                      mainAxisSpacing: 9,
-                      crossAxisSpacing: 9,
-                      childAspectRatio: 2.75,
-                    ),
-                    itemCount: nearbyCategories.length,
-                    itemBuilder: (ctx, index) {
-                      final item = nearbyCategories[index];
-                      return Material(
-                        color: colors.surfaceContainerHigh,
-                        borderRadius: BorderRadius.circular(16),
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(16),
-                          onTap: () => Navigator.of(ctx).pop(item.$1),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 12),
-                            child: Row(
-                              children: [
-                                Icon(item.$2, color: colors.primary, size: 24),
-                                const SizedBox(width: 9),
-                                Expanded(
-                                  child: Text(item.$1,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w600,
-                                      fontSize: 13,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
+    final category = await Navigator.of(context).push<NearbyCategory>(
+      MaterialPageRoute(builder: (_) => const NearbyPage()),
     );
-    if (!mounted || query == null) return;
-    if (query == 'Stesen minyak') {
+    if (!mounted || category == null) return;
+    if (category.categoryId == NearbyCategory.fuel.categoryId) {
       await _findFuel();
       return;
     }
@@ -1004,33 +832,48 @@ class _NavigationScreenState extends State<NavigationScreen> {
       _toast('Menunggu lokasi GPS anda...');
       return;
     }
-    final category = nearbyCategories.firstWhere((c) => c.$1 == query);
+    _toast('Mencari ${category.label.toLowerCase()} berdekatan...');
     try {
-      final list = await _api.nearbyCategory(category.$3, category.$4,
-          near: pos);
+      final list = await _api.nearbyCategory(
+          category.categoryId, category.fallbackQuery, near: pos);
       if (!mounted) return;
       list.sort((a, b) => distanceBetween(pos, a.location)
           .compareTo(distanceBetween(pos, b.location)));
       final nearby = list.where((p) =>
           distanceBetween(pos, p.location) <= 25000).toList();
       if (nearby.isEmpty) {
-        _toast('Tiada hasil berdekatan.');
+        _toast('Tiada ${category.label.toLowerCase()} berdekatan.');
         return;
       }
       final selected = await showModalBottomSheet<PlaceResult>(
         context: context,
         showDragHandle: true,
+        isScrollControlled: true,
         builder: (ctx) => SafeArea(
-          child: ListView(
-            children: [
-              for (final p in nearby)
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(ctx).height * 0.65,
+            ),
+            child: ListView(
+              shrinkWrap: true,
+              children: [
                 ListTile(
-                  title: Text(p.name),
-                  subtitle: Text(p.address),
-                  trailing: Text(formatDistance(distanceBetween(pos, p.location))),
-                  onTap: () => Navigator.of(ctx).pop(p),
+                  leading: Icon(category.icon, color: category.color),
+                  title: Text('${category.label} berdekatan',
+                      style: Theme.of(ctx).textTheme.titleMedium),
                 ),
-            ],
+                for (final p in nearby)
+                  ListTile(
+                    title: Text(p.name,
+                        maxLines: 1, overflow: TextOverflow.ellipsis),
+                    subtitle: Text(p.address,
+                        maxLines: 2, overflow: TextOverflow.ellipsis),
+                    trailing:
+                        Text(formatDistance(distanceBetween(pos, p.location))),
+                    onTap: () => Navigator.of(ctx).pop(p),
+                  ),
+              ],
+            ),
           ),
         ),
       );
@@ -1046,6 +889,122 @@ class _NavigationScreenState extends State<NavigationScreen> {
       }
     } catch (_) {
       if (mounted) _toast('Carian tempat berdekatan gagal.');
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // Skrin V6: Amaran, Kadar Tol, Pilihan Laluan, menu navigasi
+  // ---------------------------------------------------------------------
+
+  List<IncidentAhead> _incidentsForAlerts() {
+    final route = _route;
+    if (route == null) return const [];
+    final total = route.geometryLength;
+    final scale = total > 0 ? route.distance / total : 1.0;
+    final pos = _myPos;
+    final along = _navigating && pos != null
+        ? snapToLine(pos, route.coordinates, route.cumulative).along
+        : 0.0;
+    final list = <IncidentAhead>[];
+    for (final inc in route.incidents) {
+      final d = (route.cumulative[inc.geometryIndex] - along) * scale;
+      if (d < -50) continue; // sudah dilepasi
+      list.add(IncidentAhead(inc, math.max(0.0, d)));
+    }
+    list.sort((a, b) => (a.distance ?? 0).compareTo(b.distance ?? 0));
+    return list;
+  }
+
+  Future<void> _openAlerts() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => AlertsPage(incidents: _incidentsForAlerts()),
+      ),
+    );
+    unawaited(_loadWeatherCount());
+  }
+
+  Future<void> _openTollRates() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(builder: (_) => TollRatePage(rates: _tollRates)),
+    );
+  }
+
+  Future<void> _openRouteChoices() async {
+    if (_routeOptions.isNotEmpty && !_loadingRoute && !_navigating) {
+      await _chooseRoute();
+      return;
+    }
+    _toast('Cari destinasi dahulu untuk melihat pilihan laluan.');
+    _searchFocus.requestFocus();
+  }
+
+  /// Gambaran keseluruhan laluan semasa navigasi.
+  Future<void> _overview() async {
+    final route = _route;
+    if (route == null) return;
+    setState(() => _followUser = false);
+    await _fitRoute(route);
+  }
+
+  /// Menu ≡ pada bar bawah navigasi.
+  Future<void> _openNavMenu() async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: Icon(_voiceOn ? Icons.volume_off : Icons.volume_up),
+              title: Text(_voiceOn ? 'Senyapkan suara' : 'Hidupkan suara'),
+              onTap: () => Navigator.of(ctx).pop('voice'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.local_gas_station),
+              title: const Text('Stesen minyak di laluan'),
+              onTap: () => Navigator.of(ctx).pop('fuel'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.place_rounded),
+              title: const Text('Singgah: tempat berdekatan'),
+              onTap: () => Navigator.of(ctx).pop('nearby'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.warning_amber_rounded),
+              title: const Text('Amaran jalan raya'),
+              onTap: () => Navigator.of(ctx).pop('alerts'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.settings),
+              title: const Text('Tetapan'),
+              onTap: () => Navigator.of(ctx).pop('settings'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.close, color: V6.danger),
+              title: const Text('Tamat navigasi',
+                  style: TextStyle(color: V6.danger)),
+              onTap: () => Navigator.of(ctx).pop('end'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case 'voice':
+        _toggleVoice();
+      case 'fuel':
+        await _findFuel();
+      case 'nearby':
+        await _findNearby();
+      case 'alerts':
+        await _openAlerts();
+      case 'settings':
+        await _openSettings();
+      case 'end':
+        await _stopNavigation();
     }
   }
 
@@ -1710,31 +1669,44 @@ class _NavigationScreenState extends State<NavigationScreen> {
               300) {
         next = route.steps[_stepIndex + 1];
       }
-      final incident = _incidentAhead;
-      return Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ManeuverBanner(
-            step: step,
-            distance: _distToManeuver,
-            next: next,
-            compact: _landscape,
-          ),
-          if (incident != null) ...[
-            const SizedBox(height: 8),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: IncidentPill(
-                incident: incident,
-                distanceAhead: _incidentDist,
-              ),
-            ),
-          ],
-        ],
+      return ManeuverBanner(
+        step: step,
+        distance: _distToManeuver,
+        next: next,
+        compact: _landscape,
       );
     }
     return _buildSearch();
+  }
+
+  /// Kotak amaran (merah/oren) bagi insiden di hadapan semasa navigasi.
+  Widget? _buildAlertBanner() {
+    final incident = _incidentAhead;
+    if (!_navigating ||
+        incident == null ||
+        _dismissedIncident == incident.geometryIndex) {
+      return null;
+    }
+    final (icon, _, title) = incidentStyle(incident.type);
+    final severe = incident.closed ||
+        const {'accident', 'road_closure', 'flood', 'roadblock'}
+            .contains(incident.type);
+    final where = '${formatDistance(_incidentDist)} di hadapan.';
+    final message = switch (incident.type) {
+      'flood_risk' || 'flood' =>
+        '$where Berhati-hati ketika melalui laluan ini.',
+      _ => incident.description.isNotEmpty
+          ? '$where ${incident.description}'
+          : '$where Berhati-hati.',
+    };
+    return AlertBanner(
+      icon: icon,
+      title: title,
+      message: message,
+      severe: severe,
+      onClose: () =>
+          setState(() => _dismissedIncident = incident.geometryIndex),
+    );
   }
 
   Widget _buildBottomContent() {
@@ -1776,16 +1748,21 @@ class _NavigationScreenState extends State<NavigationScreen> {
     }
 
     if (_navigating) {
-      return TripBar(
-        remainingDuration: _remainingDuration,
-        remainingDistance: _remainingDistance,
-        trafficDelay: route.trafficDelay,
-        voiceOn: _voiceOn,
-        onToggleVoice: _toggleVoice,
-        onFuel: _findFuel,
-        onSettings: _openSettings,
-        onEnd: _stopNavigation,
-        compact: _landscape,
+      final alert = _buildAlertBanner();
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (alert != null) ...[alert, const SizedBox(height: 8)],
+          TripBar(
+            remainingDuration: _remainingDuration,
+            remainingDistance: _remainingDistance,
+            trafficDelay: route.trafficDelay,
+            onMenu: _openNavMenu,
+            onOverview: _overview,
+            compact: _landscape,
+          ),
+        ],
       );
     }
 
@@ -1814,18 +1791,71 @@ class _NavigationScreenState extends State<NavigationScreen> {
     return route.steps[_stepIndex - 1].name.trim();
   }
 
-  /// Nama jalan (tengah) dan butang/laju peta (kanan).
+  /// Laju (kiri), nama jalan (tengah) dan butang peta (kanan).
   Widget _buildMapControls() {
     final recenter = _navigating && !_followUser;
     final road = _currentRoadName;
+    final buttons = <Widget>[
+      if (_navigating) ...[
+        MapRoundButton(
+          tooltip: _voiceOn ? 'Senyapkan suara' : 'Hidupkan suara',
+          icon: _voiceOn ? Icons.volume_up_rounded : Icons.volume_off_rounded,
+          onPressed: _toggleVoice,
+        ),
+        MapRoundButton(
+          tooltip: recenter ? 'Pusat semula' : 'Ikut kenderaan',
+          icon: Icons.navigation_rounded,
+          active: recenter,
+          onPressed: _onLocatePressed,
+        ),
+        Material(
+          elevation: 4,
+          shape: const CircleBorder(),
+          color: Theme.of(context).colorScheme.surface,
+          child: PopupMenuButton<NavigationView>(
+            tooltip: 'Tukar paparan navigasi',
+            initialValue: _navigationView,
+            onSelected: _setNavigationView,
+            icon: Icon(_navigationView == NavigationView.closer
+                ? Icons.zoom_in
+                : Icons.layers_rounded),
+            itemBuilder: (_) => [
+              for (final view in NavigationView.values)
+                CheckedPopupMenuItem(
+                  value: view,
+                  checked: _navigationView == view,
+                  child: Text(view.label),
+                ),
+            ],
+          ),
+        ),
+      ] else ...[
+        MapRoundButton(
+          tooltip: 'Tetapan peta',
+          icon: switch (_themePref) {
+            ThemePref.auto => Icons.brightness_auto,
+            ThemePref.day => Icons.light_mode,
+            ThemePref.night => Icons.dark_mode,
+          },
+          onPressed: _openSettings,
+        ),
+        MapRoundButton(
+          tooltip: 'Lokasi saya',
+          icon: Icons.my_location,
+          onPressed: _onLocatePressed,
+        ),
+      ],
+    ];
     return Row(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
+        if (_navigating)
+          SpeedBadge(speedKmh: _speedKmh, limitKmh: _limitKmh),
         Expanded(
           child: road.isEmpty
               ? const SizedBox.shrink()
               : Padding(
-                  padding: const EdgeInsets.only(left: 76, right: 8),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
                   child: Center(child: RoadNamePill(name: road)),
                 ),
         ),
@@ -1833,67 +1863,10 @@ class _NavigationScreenState extends State<NavigationScreen> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            if (_navigating && _landscape) ...[
-              MapRoundButton(
-                tooltip: _voiceOn ? 'Senyapkan suara' : 'Hidupkan suara',
-                icon: _voiceOn ? Icons.volume_up : Icons.volume_off,
-                onPressed: _toggleVoice,
-              ),
-              const SizedBox(height: 10),
-              MapRoundButton(
-                tooltip: 'Stesen minyak di laluan',
-                icon: Icons.local_gas_station,
-                onPressed: _findFuel,
-              ),
-              const SizedBox(height: 10),
+            for (var i = 0; i < buttons.length; i++) ...[
+              if (i > 0) const SizedBox(height: 10),
+              buttons[i],
             ],
-            if (!_navigating) ...[
-              MapRoundButton(
-                tooltip: 'Tetapan peta',
-                icon: switch (_themePref) {
-                  ThemePref.auto => Icons.brightness_auto,
-                  ThemePref.day => Icons.light_mode,
-                  ThemePref.night => Icons.dark_mode,
-                },
-                onPressed: _openSettings,
-              ),
-              const SizedBox(height: 10),
-            ],
-            if (recenter || !_navigating) ...[
-              MapRoundButton(
-                tooltip: recenter ? 'Pusat semula' : 'Lokasi saya',
-                icon: recenter ? Icons.navigation : Icons.my_location,
-                active: recenter,
-                onPressed: _onLocatePressed,
-              ),
-              if (_navigating) const SizedBox(height: 10),
-            ],
-            if (_navigating) ...[
-              Material(
-                elevation: 4,
-                shape: const CircleBorder(),
-                color: Theme.of(context).colorScheme.surface,
-                child: PopupMenuButton<NavigationView>(
-                  tooltip: 'Tukar paparan navigasi',
-                  initialValue: _navigationView,
-                  onSelected: _setNavigationView,
-                  icon: Icon(_navigationView == NavigationView.closer
-                      ? Icons.zoom_in
-                      : Icons.layers_outlined),
-                  itemBuilder: (_) => [
-                    for (final view in NavigationView.values)
-                      CheckedPopupMenuItem(
-                        value: view,
-                        checked: _navigationView == view,
-                        child: Text(view.label),
-                      ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 6),
-            ],
-            if (_navigating)
-              SpeedBadge(speedKmh: _speedKmh, limitKmh: _limitKmh),
           ],
         ),
       ],
@@ -2008,38 +1981,40 @@ class _NavigationScreenState extends State<NavigationScreen> {
     }
   }
 
-  Widget _homeShortcut({
-    required IconData icon,
-    required String title,
-    required VoidCallback onTap,
-    required ColorScheme scheme,
-  }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            CircleAvatar(
-              radius: _landscape ? 18 : 22,
-              backgroundColor: scheme.primaryContainer,
-              child: Icon(icon, color: scheme.onPrimaryContainer,
-                  size: _landscape ? 19 : 23),
-            ),
-            const SizedBox(height: 7),
-            Text(title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: _landscape ? 10 : 12,
-                    color: scheme.onSurface,
-                    fontWeight: FontWeight.w600)),
-          ],
-        ),
-      ),
-    );
-  }
+  /// Jubin besar laman utama.
+  V6Tile _tile(IconData icon, String label, Color color, VoidCallback onTap,
+          {int? badge}) =>
+      V6Tile(
+        icon: icon,
+        label: label,
+        color: color,
+        onTap: onTap,
+        badge: badge,
+        compact: _landscape,
+      );
+
+  List<V6Tile> _topTiles() => [
+        _tile(Icons.home_rounded, 'Rumah', const Color(0xFF1D5FD0),
+            () => _openSavedPlaceKind(SavedKind.home)),
+        _tile(Icons.work_rounded, 'Pejabat', const Color(0xFF0C7FA6),
+            () => _openSavedPlaceKind(SavedKind.work)),
+        _tile(Icons.star_rounded, 'Favourite', const Color(0xFFB7791F),
+            () => _openSavedPlaces()),
+        _tile(Icons.place_rounded, 'Berdekatan', const Color(0xFF6B3FC4),
+            _findNearby),
+      ];
+
+  List<V6Tile> _bottomTiles() => [
+        _tile(Icons.add_road, 'Pilihan Laluan', const Color(0xFF1E7A45),
+            _openRouteChoices),
+        _tile(Icons.toll_rounded, 'Kadar Tol Malaysia',
+            const Color(0xFF1B4F8F), _openTollRates),
+        _tile(Icons.warning_amber_rounded, 'Amaran Jalan Raya',
+            const Color(0xFF7A2E5C), _openAlerts,
+            badge: _weatherCount),
+        _tile(Icons.settings_rounded, 'Tetapan', const Color(0xFF243B63),
+            _openSettings),
+      ];
 
   Widget _buildSearch() {
     final scheme = Theme.of(context).colorScheme;
@@ -2049,6 +2024,12 @@ class _NavigationScreenState extends State<NavigationScreen> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (showShortcuts) ...[
+          HomeHeader(compact: compactSearch),
+          SizedBox(height: compactSearch ? 6 : 10),
+          HomeTileRow(tiles: _topTiles(), compact: compactSearch),
+          SizedBox(height: compactSearch ? 6 : 10),
+        ],
         PanelCard(
           padding: EdgeInsets.zero,
           child: TextField(
@@ -2061,7 +2042,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
             },
             style: TextStyle(color: scheme.onSurface, fontSize: 16),
             decoration: InputDecoration(
-              hintText: 'Cari destinasi',
+              hintText: 'Cari destinasi, contoh: Bank Islam Banting',
               hintStyle: TextStyle(
                 color: scheme.onSurfaceVariant,
                 fontWeight: FontWeight.w600,
@@ -2102,74 +2083,8 @@ class _NavigationScreenState extends State<NavigationScreen> {
         ),
         if (showShortcuts)
           Padding(
-            padding: const EdgeInsets.only(top: 10),
-            child: Material(
-              color: scheme.surface,
-              elevation: 5,
-              borderRadius: BorderRadius.circular(20),
-              clipBehavior: Clip.antiAlias,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (!compactSearch)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(9, 2, 9, 8),
-                        child: Row(
-                          children: [
-                            Icon(Icons.explore, color: scheme.primary, size: 18),
-                            const SizedBox(width: 7),
-                            Text('Jelajah Malaysia',
-                                style: TextStyle(
-                                  color: scheme.onSurface,
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 14,
-                                )),
-                          ],
-                        ),
-                      ),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _homeShortcut(
-                            icon: Icons.home_rounded,
-                            title: 'Rumah',
-                            onTap: () => _openSavedPlaceKind('Rumah'),
-                            scheme: scheme,
-                          ),
-                        ),
-                        Expanded(
-                          child: _homeShortcut(
-                            icon: Icons.work_rounded,
-                            title: 'Pejabat',
-                            onTap: () => _openSavedPlaceKind('Pejabat'),
-                            scheme: scheme,
-                          ),
-                        ),
-                        Expanded(
-                          child: _homeShortcut(
-                            icon: Icons.star_rounded,
-                            title: 'Favourite',
-                            onTap: _openSavedPlaces,
-                            scheme: scheme,
-                          ),
-                        ),
-                        Expanded(
-                          child: _homeShortcut(
-                            icon: Icons.place_rounded,
-                            title: 'Nearby',
-                            onTap: _findNearby,
-                            scheme: scheme,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
+            padding: EdgeInsets.only(top: compactSearch ? 6 : 10),
+            child: HomeTileRow(tiles: _bottomTiles(), compact: compactSearch),
           ),
         if (_results.isNotEmpty || _searchMessage != null)
           Padding(

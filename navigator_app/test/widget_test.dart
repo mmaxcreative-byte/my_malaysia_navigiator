@@ -1,9 +1,12 @@
 // Ujian untuk fungsi tulen (tidak perlukan peta atau GPS).
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:navigator_app/alerts_api.dart';
 import 'package:navigator_app/geo_utils.dart';
 import 'package:navigator_app/instructions_ms.dart';
 import 'package:navigator_app/models.dart';
+import 'package:navigator_app/saved_places.dart';
+import 'package:navigator_app/toll_api.dart';
 import 'package:navigator_app/mapbox_api.dart';
 
 NavStep _step(String type, [String modifier = '', String name = '', int? exit]) =>
@@ -155,5 +158,69 @@ void main() {
     expect(durationParts(85 * 60), ('1:25', 'jam'));
     expect(distanceParts(8400), ('8.4', 'km'));
     expect(distanceParts(350), ('350', 'm'));
+  });
+
+  test('amaran cuaca MET: aktif sahaja, terbaru dahulu, hujan = risiko banjir', () {
+    final now = DateTime(2026, 12, 2, 12);
+    final rows = [
+      {
+        'warning_issue': {
+          'issued': '2026-12-02T08:00:00',
+          'title_bm': 'Amaran Hujan Berterusan',
+        },
+        'valid_from': '2026-12-02T08:00:00',
+        'valid_to': '2026-12-03T08:00:00',
+        'heading_bm': 'Hujan Berterusan (Waspada)',
+        'text_bm': 'Hujan berterusan dijangka di Selangor.',
+      },
+      {
+        'warning_issue': {
+          'issued': '2026-12-01T05:00:00',
+          'title_bm': 'Amaran Ribut Petir',
+        },
+        'valid_to': '2026-12-01T09:00:00', // sudah tamat
+        'heading_bm': 'Ribut Petir',
+        'text_bm': 'Ribut petir di Johor.',
+      },
+      {
+        'warning_issue': {
+          'issued': '2026-12-02T10:00:00',
+          'title_bm': 'Amaran Angin Kencang',
+        },
+        'valid_to': '2026-12-02T23:00:00',
+        'heading_bm': 'Angin Kencang dan Laut Bergelora',
+        'text_bm': 'Angin kencang di Laut China Selatan.',
+      },
+      'rekod rosak',
+    ];
+    final list = WeatherWarnings.parseWarnings(rows, now);
+    expect(list.length, 2);
+    expect(list.first.isWind, isTrue); // dikeluarkan 10:00, terbaru
+    expect(list.last.isRain, isTrue);
+  });
+
+  test('kadar tol: kadar rata MEX & pasangan masuk-keluar', () {
+    final table = TollRates.parseTable({
+      'routes': [
+        {
+          'entryPlaza': 'Sungai Besi',
+          'exitPlaza': 'Ayer Keroh',
+          'rates': [
+            {'vehicleClass': 1, 'rateRM': 12.87},
+          ],
+        },
+      ],
+    });
+    expect(TollRates.quote('Sungai Besi', 'Ayer Keroh', [table]), 12.87);
+    expect(TollRates.quote('MEX Putrajaya', 'Lain', [table]), 3.5);
+    expect(TollRates.quote('Ayer Keroh', 'Tiada', [table]), isNull);
+    expect(TollRates.plazaNames([table]), contains('SUNGAI BESI'));
+  });
+
+  test('jenis lokasi tersimpan kekal serasi dengan rekod lama', () {
+    expect(SavedKind.fromId('Rumah'), SavedKind.home);
+    expect(SavedKind.fromId('Pejabat'), SavedKind.work);
+    expect(SavedKind.fromId('Favourite'), SavedKind.favourite);
+    expect(SavedKind.fromId('lain'), isNull);
   });
 }

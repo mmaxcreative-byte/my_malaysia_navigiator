@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'instructions_ms.dart';
 import 'models.dart';
+import 'v6_ui.dart';
 
 const Color kNavGreen = Color(0xFF0F7B5F);
 
@@ -95,8 +96,12 @@ class LaneStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     final hasPreferred = lanes.any((lane) => lane.valid && lane.active);
     return Container(
-      color: const Color(0xFF162D48),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      decoration: BoxDecoration(
+        color: const Color(0xF20F1B2E),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.white12),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
@@ -127,8 +132,9 @@ class LaneStrip extends StatelessWidget {
         margin: const EdgeInsets.symmetric(horizontal: 2),
         padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 4),
         decoration: BoxDecoration(
-          color: preferred ? const Color(0xFFC8EEFF) : Colors.white10,
-          border: Border.all(color: lane.valid ? Colors.white38 : Colors.white12),
+          color: preferred ? const Color(0xFF1A73E8) : Colors.transparent,
+          border: Border.all(
+              color: preferred ? const Color(0xFF8AB8FF) : Colors.white12),
           borderRadius: BorderRadius.circular(8),
         ),
         child: FittedBox(
@@ -144,11 +150,11 @@ class LaneStrip extends StatelessWidget {
                         size: iconSize,
                         color: preferred
                             ? (direction == recommended
-                                ? const Color(0xFF103C68)
-                                : const Color(0xFF476684))
-                            : (direction == recommended
                                 ? Colors.white
-                                : Colors.white54),
+                                : const Color(0xFFB9D3FF))
+                            : (lane.valid
+                                ? Colors.white70
+                                : Colors.white38),
                       ),
                   ],
                 ),
@@ -236,8 +242,9 @@ class TrafficChip extends StatelessWidget {
   }
 }
 
-/// Ringkasan laluan sebelum mula (destinasi, masa, trafik, insiden).
-class RouteOptionsSheet extends StatelessWidget {
+/// Skrin "Pilihan Laluan": kad setiap laluan (Bertol / Tanpa Tol),
+/// "Anggaran Perjalanan" bagi laluan dipilih dan butang "Guna Laluan Ini".
+class RouteOptionsSheet extends StatefulWidget {
   const RouteOptionsSheet({
     super.key,
     required this.options,
@@ -250,64 +257,281 @@ class RouteOptionsSheet extends StatelessWidget {
   final Map<NavRoute, Future<double?>> quotes;
 
   @override
+  State<RouteOptionsSheet> createState() => _RouteOptionsSheetState();
+}
+
+class _RouteOptionsSheetState extends State<RouteOptionsSheet> {
+  late NavRoute? _picked = widget.selected ??
+      (widget.options.isEmpty ? null : widget.options.first);
+
+  static bool _free(NavRoute r) => r.avoidTolls || !r.hasToll;
+
+  String _title(int index, NavRoute r) {
+    final sameKind = widget.options.where((o) => _free(o) == _free(r)).length;
+    final base = _free(r) ? 'Laluan Tanpa Tol' : 'Laluan Bertol';
+    return sameKind > 1 ? '$base ${index + 1}' : base;
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return SafeArea(
-      top: false,
-      child: Scrollbar(
-        child: ListView(
-          primary: true,
-          shrinkWrap: true,
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          children: [
-            Row(
-              children: [
-                IconButton(
-                  tooltip: 'Kembali ke carian',
-                  onPressed: () => Navigator.maybePop(context),
-                  icon: const Icon(Icons.arrow_back),
+    final options = widget.options;
+    final fastest = options.isEmpty
+        ? null
+        : options.reduce((a, b) => a.duration <= b.duration ? a : b);
+    final picked = _picked;
+
+    // Perbandingan masa bertol vs tanpa tol (seperti "42 min / 1 j 12 min").
+    NavRoute? bestToll;
+    NavRoute? bestFree;
+    for (final r in options) {
+      if (_free(r)) {
+        if (bestFree == null || r.duration < bestFree.duration) bestFree = r;
+      } else {
+        if (bestToll == null || r.duration < bestToll.duration) bestToll = r;
+      }
+    }
+
+    Widget card(int index, NavRoute r) {
+      final selected = r == picked;
+      final faster = r == fastest && options.length > 1;
+      return Padding(
+        key: ValueKey('route-option-$index'),
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Material(
+          color: selected ? const Color(0xFF123B5C) : V6.card,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(
+              color: selected ? V6.accent : V6.border,
+              width: selected ? 2 : 1,
+            ),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => setState(() => _picked = r),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+              child: Row(
+                children: [
+                  Icon(_free(r) ? Icons.alt_route_rounded : Icons.add_road,
+                      color: Colors.white, size: 34),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          _title(index, r),
+                          style: const TextStyle(
+                            color: V6.text,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 16,
+                          ),
+                        ),
+                        Text(
+                          '${formatDuration(r.duration)} • '
+                          '${formatDistance(r.distance)}'
+                          '${faster ? ' • Lebih pantas' : ''}',
+                          style: const TextStyle(color: V6.textDim),
+                        ),
+                        DefaultTextStyle.merge(
+                          style: const TextStyle(
+                              color: V6.textDim, fontSize: 12.5),
+                          child: TollLabel(
+                              route: r, quote: widget.quotes[r]),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(
+                    selected
+                        ? Icons.check_circle_rounded
+                        : Icons.radio_button_unchecked,
+                    color: selected ? V6.accent : V6.textDim,
+                    size: 28,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    Widget row(IconData icon, String label, Widget value) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(icon, color: V6.text, size: 26),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(label,
+                        style: const TextStyle(
+                            color: V6.text, fontWeight: FontWeight.w800)),
+                    DefaultTextStyle.merge(
+                      style: const TextStyle(color: V6.textDim, fontSize: 14),
+                      child: value,
+                    ),
+                  ],
                 ),
-                Expanded(
-                  child: Text('Pilihan laluan', style: theme.textTheme.titleLarge),
+              ),
+            ],
+          ),
+        );
+
+    final summary = picked == null
+        ? const SizedBox.shrink()
+        : Container(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+            decoration: BoxDecoration(
+              color: V6.card,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: V6.border),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Anggaran Perjalanan',
+                    style: TextStyle(
+                        color: V6.text,
+                        fontWeight: FontWeight.w900,
+                        fontSize: 18)),
+                const Divider(color: V6.border),
+                row(
+                  Icons.schedule_rounded,
+                  'Masa',
+                  Text(bestToll != null && bestFree != null
+                      ? '${formatDuration(bestToll.duration)} (bertol) / '
+                          '${formatDuration(bestFree.duration)} (tanpa tol)'
+                      : formatDuration(picked.duration)),
+                ),
+                row(
+                  Icons.place_rounded,
+                  'Jarak',
+                  Text(bestToll != null && bestFree != null
+                      ? '${formatDistance(bestToll.distance)} / '
+                          '${formatDistance(bestFree.distance)}'
+                      : formatDistance(picked.distance)),
+                ),
+                row(
+                  Icons.toll_rounded,
+                  'Anggaran Caj Tol',
+                  _TollAmount(route: picked, quote: widget.quotes[picked]),
                 ),
               ],
             ),
-            if (options.length == 1)
-              const Padding(
-                padding: EdgeInsets.only(top: 4),
-                child: Text('Hanya satu laluan ditemukan untuk destinasi ini.'),
-              ),
-            const SizedBox(height: 12),
-            for (final (index, route) in options.indexed)
+          );
+
+    return Theme(
+      data: Theme.of(context).copyWith(
+        textTheme: Theme.of(context).textTheme.apply(bodyColor: V6.text),
+      ),
+      child: ColoredBox(
+        color: V6.bg,
+        child: SafeArea(
+          top: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
               Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: ListTile(
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  tileColor: theme.colorScheme.surfaceContainerHigh,
-                  selectedTileColor: theme.colorScheme.primaryContainer,
-                  selected: route == selected,
-                  leading: Icon(route == selected ? Icons.check_circle : Icons.route),
-                  title: Text(route.avoidTolls
-                      ? 'Laluan tanpa tol'
-                      : route.hasToll
-                          ? 'Laluan ${index + 1} · Bertol'
-                          : 'Laluan ${index + 1}'),
-                  subtitle: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('${formatDuration(route.duration)} • '
-                          '${formatDistance(route.distance)}'),
-                      TollLabel(route: route, quote: quotes[route]),
-                    ],
-                  ),
-                  onTap: () => Navigator.pop(context, route),
+                padding: const EdgeInsets.fromLTRB(4, 8, 16, 4),
+                child: Row(
+                  children: [
+                    IconButton(
+                      tooltip: 'Kembali ke carian',
+                      onPressed: () => Navigator.maybePop(context),
+                      icon: const Icon(Icons.arrow_back, color: V6.text),
+                    ),
+                    const Expanded(
+                      child: Text('Pilihan Laluan',
+                          style: TextStyle(
+                            color: V6.text,
+                            fontSize: 21,
+                            fontWeight: FontWeight.w800,
+                          )),
+                    ),
+                  ],
                 ),
               ),
-          ],
+              Expanded(
+                child: Scrollbar(
+                  child: ListView(
+                    primary: true,
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                    children: [
+                      if (options.length == 1)
+                        const Padding(
+                          padding: EdgeInsets.only(bottom: 8),
+                          child: Text(
+                              'Hanya satu laluan ditemukan untuk destinasi ini.',
+                              style: TextStyle(color: V6.textDim)),
+                        ),
+                      for (final (index, route) in options.indexed)
+                        card(index, route),
+                      const SizedBox(height: 6),
+                      summary,
+                    ],
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
+                child: V6PrimaryButton(
+                  label: 'Guna Laluan Ini',
+                  onPressed: picked == null
+                      ? null
+                      : () => Navigator.pop(context, picked),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
+    );
+  }
+}
+
+/// Caj tol bagi laluan dipilih: "RM 5.20" + nama plaza.
+class _TollAmount extends StatelessWidget {
+  const _TollAmount({required this.route, this.quote});
+
+  final NavRoute route;
+  final Future<double?>? quote;
+
+  @override
+  Widget build(BuildContext context) {
+    if (route.avoidTolls && !route.hasToll) {
+      return const Text('RM 0.00 (tanpa tol)');
+    }
+    if (!route.hasToll) return const Text('Tiada tol dikesan');
+    final plazas = route.tollPlazas.whereType<String>().toList();
+    return FutureBuilder<double?>(
+      future: quote,
+      builder: (context, snapshot) {
+        final amount = snapshot.data;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (amount != null)
+              Text('RM ${amount.toStringAsFixed(2)}',
+                  style: const TextStyle(
+                    color: Color(0xFFFFC83D),
+                    fontSize: 20,
+                    fontWeight: FontWeight.w900,
+                  ))
+            else
+              Text(snapshot.connectionState == ConnectionState.waiting
+                  ? 'Menyemak…'
+                  : 'Caj tidak tersedia'),
+            if (plazas.isNotEmpty) Text('(${plazas.join(', ')})'),
+          ],
+        );
+      },
     );
   }
 }
@@ -533,8 +757,8 @@ class RoutePreviewCard extends StatelessWidget {
   }
 }
 
-/// Papan tanda arahan di atas (biru, gaya papan tanda lebuh raya)
-/// dengan anak panah lorong di sebelahnya.
+/// Papan arahan hijau di atas (anak panah, jarak, arahan) dengan
+/// anak panah lorong di bawahnya — gaya V6.
 class ManeuverBanner extends StatelessWidget {
   const ManeuverBanner({
     super.key,
@@ -558,156 +782,119 @@ class ManeuverBanner extends StatelessWidget {
     final showLanes = step.lanes.any((lane) => lane.valid) && distance < 1800;
     final hasSignText = step.destinations.isNotEmpty;
     final route = signRoute(step);
-
-    final sign = Container(
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [kSignBlue, Color(0xFF123361)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        borderRadius: BorderRadius.circular(compact ? 12 : 16),
-        border: Border.all(color: const Color(0xFF84B6ED), width: 1),
-      ),
-      padding: EdgeInsets.fromLTRB(
-          compact ? 8 : 10, compact ? 6 : 8, compact ? 8 : 12, compact ? 6 : 8),
-      child: Row(
-        children: [
-          DecoratedBox(
-            decoration: BoxDecoration(
-              color: Colors.white12,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Padding(
-              padding: EdgeInsets.all(compact ? 4 : 6),
-              child: Icon(iconFor(step), color: Colors.white,
-                  size: compact ? 32 : 42),
-            ),
-          ),
-          SizedBox(width: compact ? 6 : 10),
-          Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (step.exitNumber != null || route != null)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
-                    child: Wrap(
-                      spacing: 6,
-                      children: [
-                        if (step.exitNumber != null)
-                          _Badge(
-                            text: 'EXIT ${step.exitNumber}',
-                            color: const Color(0xFF1B7A3A),
-                          ),
-                        if (route != null)
-                          _Badge(text: route, color: const Color(0xFFF5B400),
-                              textColor: Colors.black),
-                      ],
-                    ),
-                  ),
-                Text(
-                  signTitle(step),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: compact ? 14 : 18,
-                    fontWeight: FontWeight.w700,
-                    height: 1.15,
-                  ),
-                ),
-                if (hasSignText)
-                  Text(
-                    instructionFor(step),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: Colors.white70,
-                      fontSize: compact ? 11 : 13,
-                    ),
-                  ),
-                if (step.trafficSignal && distance < 350)
-                  const Padding(
-                    padding: EdgeInsets.only(top: 4),
-                    child: Row(
-                      children: [
-                        Icon(Icons.traffic, size: 15, color: Color(0xFFFFD28A)),
-                        SizedBox(width: 5),
-                        Expanded(
-                          child: Text('Lampu isyarat',
-                              style: TextStyle(color: Colors.white)),
-                        ),
-                      ],
-                    ),
-                  ),
-                Text(
-                  formatDistance(distance),
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: compact ? 20 : 26,
-                    fontWeight: FontWeight.w800,
-                    height: 1.2,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-
-    final lanes = showLanes
-        ? LaneStrip(
-            lanes: step.lanes,
-            modifier: step.modifier,
-            iconSize: compact ? 24 : 34,
-          )
-        : null;
-
-    Widget body;
-    if (lanes != null && !compact) {
-      body = IntrinsicHeight(
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(flex: 6, child: sign),
-            const SizedBox(width: 8),
-            Expanded(flex: 5, child: lanes),
-          ],
-        ),
-      );
-    } else {
-      body = Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          sign,
-          if (lanes != null) ...[const SizedBox(height: 6), lanes],
-        ],
-      );
-    }
-
     final nextStep = next;
-    return Material(
-      elevation: 8,
-      color: kNavPanel,
-      borderRadius: BorderRadius.circular(compact ? 12 : 16),
-      child: Padding(
-        padding: EdgeInsets.all(compact ? 6 : 8),
+
+    final card = Material(
+      elevation: 10,
+      shadowColor: Colors.black54,
+      borderRadius: BorderRadius.circular(compact ? 14 : 18),
+      clipBehavior: Clip.antiAlias,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            colors: [Color(0xFF22A65A), Color(0xFF137A3E)],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+          border: Border.all(color: const Color(0xFF6EE7A0), width: 1.2),
+          borderRadius: BorderRadius.circular(compact ? 14 : 18),
+        ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            body,
+            Padding(
+              padding: EdgeInsets.fromLTRB(compact ? 10 : 14, compact ? 8 : 12,
+                  compact ? 10 : 14, compact ? 8 : 12),
+              child: Row(
+                children: [
+                  Icon(iconFor(step),
+                      color: Colors.white, size: compact ? 40 : 58),
+                  SizedBox(width: compact ? 8 : 12),
+                  Expanded(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          formatDistance(distance),
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: compact ? 22 : 30,
+                            fontWeight: FontWeight.w900,
+                            height: 1.05,
+                          ),
+                        ),
+                        if (step.exitNumber != null || route != null)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 3, bottom: 2),
+                            child: Wrap(
+                              spacing: 6,
+                              children: [
+                                if (step.exitNumber != null)
+                                  _Badge(
+                                    text: 'EXIT ${step.exitNumber}',
+                                    color: const Color(0xFF0B5D2C),
+                                  ),
+                                if (route != null)
+                                  _Badge(
+                                      text: route,
+                                      color: const Color(0xFFF5C400),
+                                      textColor: Colors.black),
+                              ],
+                            ),
+                          ),
+                        Text(
+                          signTitle(step),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: compact ? 14 : 18,
+                            fontWeight: FontWeight.w800,
+                            height: 1.15,
+                          ),
+                        ),
+                        if (hasSignText)
+                          Text(
+                            instructionFor(step),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.85),
+                              fontSize: compact ? 11 : 13,
+                            ),
+                          ),
+                        if (step.trafficSignal && distance < 350)
+                          const Padding(
+                            padding: EdgeInsets.only(top: 3),
+                            child: Row(
+                              children: [
+                                Icon(Icons.traffic,
+                                    size: 15, color: Color(0xFFFFE08A)),
+                                SizedBox(width: 5),
+                                Expanded(
+                                  child: Text('Lampu isyarat',
+                                      style: TextStyle(color: Colors.white)),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
             if (nextStep != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(6, 6, 6, 0),
+              Container(
+                color: const Color(0x33000000),
+                padding: EdgeInsets.symmetric(
+                    horizontal: compact ? 10 : 14, vertical: 6),
                 child: Row(
                   children: [
                     const Text('Kemudian',
-                        style: TextStyle(color: Colors.white60, fontSize: 13)),
+                        style: TextStyle(color: Colors.white70, fontSize: 13)),
                     const SizedBox(width: 6),
                     Icon(iconFor(nextStep), color: Colors.white, size: 20),
                     const SizedBox(width: 6),
@@ -717,7 +904,7 @@ class ManeuverBanner extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                            color: Colors.white70, fontSize: 13),
+                            color: Colors.white, fontSize: 13),
                       ),
                     ),
                   ],
@@ -726,6 +913,28 @@ class ManeuverBanner extends StatelessWidget {
           ],
         ),
       ),
+    );
+
+    if (!showLanes) return card;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        card,
+        const SizedBox(height: 6),
+        Center(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: (step.lanes.length * (compact ? 42.0 : 56.0)) + 16,
+            ),
+            child: LaneStrip(
+              lanes: step.lanes,
+              modifier: step.modifier,
+              iconSize: compact ? 22 : 30,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -762,7 +971,7 @@ class _Badge extends StatelessWidget {
   }
 }
 
-/// Laju semasa + had laju (kotak gelap di kanan).
+/// Had laju (bulatan merah) di atas laju semasa (bulatan gelap).
 class SpeedBadge extends StatelessWidget {
   const SpeedBadge({super.key, required this.speedKmh, this.limitKmh});
 
@@ -778,44 +987,49 @@ class SpeedBadge extends StatelessWidget {
       children: [
         if (limit != null)
           Container(
-            width: 46,
-            height: 46,
+            width: 54,
+            height: 54,
             margin: const EdgeInsets.only(bottom: 6),
             decoration: BoxDecoration(
               color: Colors.white,
               shape: BoxShape.circle,
-              border: Border.all(color: const Color(0xFFD32F2F), width: 5),
+              border: Border.all(color: const Color(0xFFD32F2F), width: 6),
+              boxShadow: const [
+                BoxShadow(blurRadius: 6, color: Colors.black38),
+              ],
             ),
             alignment: Alignment.center,
             child: Text(
               limit.round().toString(),
               style: const TextStyle(
                 color: Colors.black,
-                fontWeight: FontWeight.w800,
-                fontSize: 16,
+                fontWeight: FontWeight.w900,
+                fontSize: 19,
               ),
             ),
           ),
         Material(
           elevation: 6,
-          color: over ? const Color(0xFFD32F2F) : kNavPanel,
-          borderRadius: BorderRadius.circular(14),
+          shape: CircleBorder(
+            side: BorderSide(
+                color: over ? const Color(0xFFFF8A80) : Colors.white24),
+          ),
+          color: over ? const Color(0xFFD32F2F) : const Color(0xF2132036),
           child: SizedBox(
-            width: 68,
-            height: 64,
+            width: 66,
+            height: 66,
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Text(
                   speedKmh.round().toString(),
                   style: const TextStyle(
-                    fontSize: 28,
-                    fontWeight: FontWeight.w800,
+                    fontSize: 26,
+                    fontWeight: FontWeight.w900,
                     color: Colors.white,
                     height: 1,
                   ),
                 ),
-                const SizedBox(height: 2),
                 const Text(
                   'km/j',
                   style: TextStyle(fontSize: 11, color: Colors.white70),
@@ -858,17 +1072,15 @@ class RoadNamePill extends StatelessWidget {
   }
 }
 
-/// Bar bawah semasa navigasi: ETA (minit · waktu tiba · jarak) + butang.
+/// Bar bawah semasa navigasi: menu · "28 min • 24 km" / "Tiba: 10:52" ·
+/// gambaran laluan.
 class TripBar extends StatelessWidget {
   const TripBar({
     super.key,
     required this.remainingDuration,
     required this.remainingDistance,
-    required this.voiceOn,
-    required this.onToggleVoice,
-    required this.onFuel,
-    required this.onSettings,
-    required this.onEnd,
+    required this.onMenu,
+    required this.onOverview,
     this.trafficDelay = 0,
     this.compact = false,
   });
@@ -876,111 +1088,150 @@ class TripBar extends StatelessWidget {
   final double remainingDuration;
   final double remainingDistance;
   final double trafficDelay;
-  final bool voiceOn;
-  final VoidCallback onToggleVoice;
-  final VoidCallback onFuel;
-  final VoidCallback onSettings;
-  final VoidCallback onEnd;
-
-  /// Saiz kecil (landscape): butang suara & minyak dipindah ke tepi peta.
+  final VoidCallback onMenu;
+  final VoidCallback onOverview;
   final bool compact;
 
   @override
   Widget build(BuildContext context) {
     final eta =
         DateTime.now().add(Duration(seconds: remainingDuration.round()));
-    final (minVal, minUnit) = durationParts(remainingDuration);
-    final (clock, ampm) = formatClock12(eta);
-    final (distVal, distUnit) = distanceParts(remainingDistance);
     final delayMin = (trafficDelay / 60).round();
     final timeColor = delayMin >= 10
         ? const Color(0xFFFF6B6B)
         : delayMin >= 3
             ? const Color(0xFFFFB74D)
-            : const Color(0xFF69F0AE);
-    final big = compact ? 22.0 : 30.0;
+            : Colors.white;
 
-    Widget stat(String value, String unit, Color color) => Padding(
-          padding: EdgeInsets.only(right: compact ? 12 : 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                value,
-                style: TextStyle(
-                  color: color,
-                  fontSize: big,
-                  fontWeight: FontWeight.w800,
-                  height: 1.05,
-                ),
-              ),
-              Text(
-                unit,
-                style: const TextStyle(color: Colors.white60, fontSize: 12),
-              ),
-            ],
+    Widget round(IconData icon, String tip, VoidCallback onTap) => Material(
+          color: const Color(0xFF1C2C46),
+          shape: const CircleBorder(side: BorderSide(color: Colors.white24)),
+          child: IconButton(
+            tooltip: tip,
+            onPressed: onTap,
+            icon: Icon(icon, color: Colors.white),
           ),
-        );
-
-    Widget btn(IconData icon, String tip, VoidCallback onTap,
-            {Color? color}) =>
-        IconButton(
-          tooltip: tip,
-          onPressed: onTap,
-          icon: Icon(icon, color: color ?? Colors.white),
         );
 
     return Material(
       elevation: 10,
-      color: kNavPanel,
+      color: const Color(0xF20F1B2E),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(compact ? 16 : 22),
-        side: const BorderSide(color: Color(0xFF40546F)),
+        side: const BorderSide(color: Color(0xFF2C4266)),
       ),
       child: Padding(
-        padding: EdgeInsets.fromLTRB(compact ? 12 : 18, 10, 6, compact ? 8 : 12),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+        padding: EdgeInsets.symmetric(
+            horizontal: compact ? 8 : 12, vertical: compact ? 6 : 10),
+        child: Row(
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Text('ETA',
-                          style:
-                              TextStyle(color: Colors.white54, fontSize: 12)),
-                      FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerLeft,
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            stat(minVal, minUnit, timeColor),
-                            stat(clock, ampm, Colors.white),
-                            stat(distVal, distUnit, Colors.white),
-                          ],
+            round(Icons.menu_rounded, 'Menu navigasi', onMenu),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text.rich(
+                      TextSpan(children: [
+                        TextSpan(
+                          text: formatDuration(remainingDuration),
+                          style: TextStyle(color: timeColor),
                         ),
+                        const TextSpan(
+                          text: '  •  ',
+                          style: TextStyle(color: Colors.white54),
+                        ),
+                        TextSpan(text: formatDistance(remainingDistance)),
+                      ]),
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: compact ? 19 : 24,
+                        fontWeight: FontWeight.w900,
                       ),
-                    ],
+                    ),
                   ),
-                ),
-                Container(width: 1, height: 48, color: Colors.white12),
-                const SizedBox(width: 4),
-                if (!compact) ...[
-                  btn(voiceOn ? Icons.volume_up : Icons.volume_off,
-                      voiceOn ? 'Senyapkan suara' : 'Hidupkan suara',
-                      onToggleVoice),
-                  btn(Icons.local_gas_station, 'Stesen minyak di laluan',
-                      onFuel),
+                  Text(
+                    'Tiba: ${formatClock(eta)}',
+                    style: TextStyle(
+                      color: Colors.white70,
+                      fontSize: compact ? 12 : 14,
+                    ),
+                  ),
                 ],
-                btn(Icons.settings, 'Tetapan', onSettings),
-                btn(Icons.close, 'Tamat navigasi', onEnd,
-                    color: const Color(0xFFFF6B6B)),
-              ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            round(Icons.alt_route_rounded, 'Gambaran laluan', onOverview),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Kotak amaran merah/oren di atas bar bawah (contoh "Berisiko banjir").
+class AlertBanner extends StatelessWidget {
+  const AlertBanner({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.message,
+    required this.onClose,
+    this.severe = true,
+  });
+
+  final IconData icon;
+  final String title;
+  final String message;
+  final VoidCallback onClose;
+  final bool severe;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      elevation: 8,
+      color: severe ? const Color(0xF2B3261E) : const Color(0xF2B26A00),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(
+          color: severe ? const Color(0xFFFF8A80) : const Color(0xFFFFD180),
+          width: 1.5,
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 10, 4, 10),
+        child: Row(
+          children: [
+            Icon(icon, color: const Color(0xFFFFE08A), size: 38),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w900,
+                      fontSize: 17,
+                    ),
+                  ),
+                  Text(
+                    message,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 13),
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              tooltip: 'Tutup amaran',
+              onPressed: onClose,
+              icon: const Icon(Icons.close, color: Colors.white),
             ),
           ],
         ),
