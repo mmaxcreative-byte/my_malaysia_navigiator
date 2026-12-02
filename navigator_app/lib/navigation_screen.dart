@@ -766,6 +766,60 @@ class _NavigationScreenState extends State<NavigationScreen> {
     }
   }
 
+  Future<void> _openSavedPlaceKind(String kind) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final entries = prefs.getStringList('saved_places_v6') ?? <String>[];
+      final matching = <PlaceResult>[];
+      for (final entry in entries) {
+        try {
+          final item = jsonDecode(entry);
+          if (item is! Map || item['kind'] != kind ||
+              item['name'] is! String || item['address'] is! String ||
+              item['lat'] is! num || item['lng'] is! num) continue;
+          matching.add(PlaceResult(
+            name: item['name'] as String,
+            address: item['address'] as String,
+            location: LatLng((item['lat'] as num).toDouble(),
+                (item['lng'] as num).toDouble()),
+          ));
+        } catch (_) {
+          // Abaikan satu rekod rosak tanpa menjejaskan lokasi lain.
+        }
+      }
+      if (!mounted) return;
+      if (matching.isEmpty) {
+        _toast('Belum ada lokasi $kind. Simpan melalui ikon bintang carian.');
+        return;
+      }
+      if (matching.length == 1) {
+        await _selectPlace(matching.single);
+        return;
+      }
+      final chosen = await showModalBottomSheet<PlaceResult>(
+        context: context,
+        showDragHandle: true,
+        builder: (ctx) => SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              ListTile(title: Text(kind)),
+              for (final item in matching)
+                ListTile(
+                  title: Text(item.name),
+                  subtitle: Text(item.address),
+                  onTap: () => Navigator.of(ctx).pop(item),
+                ),
+            ],
+          ),
+        ),
+      );
+      if (mounted && chosen != null) await _selectPlace(chosen);
+    } catch (_) {
+      if (mounted) _toast('Gagal membaca lokasi tersimpan.');
+    }
+  }
+
   Future<void> _openSavedPlaces() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -1930,7 +1984,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
                           child: _homeShortcut(
                             icon: Icons.home_rounded,
                             title: 'Rumah',
-                            onTap: () => _openSavedPlaces(),
+                            onTap: () => _openSavedPlaceKind('Rumah'),
                             scheme: scheme,
                           ),
                         ),
@@ -1938,7 +1992,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
                           child: _homeShortcut(
                             icon: Icons.work_rounded,
                             title: 'Pejabat',
-                            onTap: () => _openSavedPlaces(),
+                            onTap: () => _openSavedPlaceKind('Pejabat'),
                             scheme: scheme,
                           ),
                         ),
@@ -1946,7 +2000,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
                           child: _homeShortcut(
                             icon: Icons.star_rounded,
                             title: 'Favourite',
-                            onTap: _openSavedPlaces,
+                            onTap: () => _openSavedPlaceKind('Favourite'),
                             scheme: scheme,
                           ),
                         ),
