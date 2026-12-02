@@ -97,9 +97,15 @@ class MapboxApi {
         final what = tokens.sublist(0, tokens.length - split).join(' ');
         final area = await _locality(where);
         if (area == null) continue;
-        final nearArea = await _forward(what, near: area.location)
-            .catchError((Object _) => <PlaceResult>[]);
-        final within = nearArea
+        // Nama premis mungkin tidak tersenarai di Mapbox tetapi ada
+        // dalam OpenStreetMap. Cuba kedua-dua sumber di pusat kawasan.
+        final areaBatches = await Future.wait([
+          _forward(what, near: area.location)
+              .catchError((Object _) => <PlaceResult>[]),
+          _photon(what, near: area.location)
+              .catchError((Object _) => <PlaceResult>[]),
+        ]);
+        final within = areaBatches.expand((batch) => batch)
             .where((p) => distanceBetween(p.location, area.location) < 25000 &&
                 _tokens(what).every((word) =>
                     _tokens(p.name).contains(word)))
@@ -108,6 +114,18 @@ class MapboxApi {
         // Hasil di kawasan itu dianggap sepadan dengan nama tempat.
         addAll(within, minScore: _areaScore(tokens));
         break;
+      }
+    }
+
+    // Senarai rasmi Bank Islam mengesahkan cawangan Putra Heights,
+    // namun penyedia peta mungkin hanya mengindeks alamat premis.
+    // Jangan cipta koordinat: terima pin hanya apabila geocoder memadankan
+    // Jalan Putra Mahkota berdasarkan alamat rasmi.
+    if (isPutraHeightsBankIslamQuery(query) &&
+        !scores.keys.any(isPutraHeightsBankIslamPlace)) {
+      final official = await _putraHeightsBankIslamAddress();
+      if (official != null) {
+        addAll([official], minScore: _areaScore(tokens) + 1);
       }
     }
 
@@ -126,6 +144,52 @@ class MapboxApi {
             .compareTo(distanceBetween(near, b.location));
       });
     return list.take(10).toList();
+  }
+
+  /// Alias khusus untuk cawangan yang disahkan melalui direktori bank.
+  /// Tidak menyimpan sebarang koordinat tetap atau mengandaikan hasil peta.
+  static bool isPutraHeightsBankIslamQuery(String query) {
+    final words = _tokens(query).toSet();
+    return words.containsAll({'bank', 'islam', 'putra', 'heights'});
+  }
+
+  static bool isPutraHeightsBankIslamPlace(PlaceResult p) {
+    final name = _tokens(p.name).toSet();
+    final address = _tokens(p.address).toSet();
+    return name.containsAll({'bank', 'islam'}) &&
+        (name.containsAll({'putra', 'heights'}) ||
+            address.containsAll({'putra', 'heights'}));
+  }
+
+  /// Lokasi anggaran berpandukan alamat rasmi. Hanya pulangkan hasil
+  /// geokod jika jalan Putra Mahkota benar-benar sepadan; lokasi perlu
+  /// disemak pengguna kerana geocoder bukan pin pintu masuk yang disahkan.
+  static PlaceResult? putraHeightsBankIslamFromGeocode(
+      Iterable<PlaceResult> candidates) {
+    for (final place in candidates) {
+      final words = _tokens('${place.name} ${place.address}').toSet();
+      if (words.containsAll({'putra', 'mahkota'})) {
+        return PlaceResult(
+          name: 'Bank Islam Putra Heights (lokasi anggaran)',
+          address: 'No. 42A, Jalan Putra Mahkota 7/7A, '
+              'Putra Point Business Centre, 47650 Putra Heights, '
+              'Subang Jaya, Selangor — semak pin sebelum memandu',
+          location: place.location,
+        );
+      }
+    }
+    return null;
+  }
+
+  Future<PlaceResult?> _putraHeightsBankIslamAddress() async {
+    const address =
+        '42A Jalan Putra Mahkota 7/7A Putra Heights Subang Jaya Selangor';
+    final results = await Future.wait([
+      _forward(address).catchError((Object _) => <PlaceResult>[]),
+      _photon(address).catchError((Object _) => <PlaceResult>[]),
+    ]);
+    return putraHeightsBankIslamFromGeocode(
+        results.expand((list) => list));
   }
 
   /// Carian OpenStreetMap melalui Photon (percuma, tanpa kunci).
