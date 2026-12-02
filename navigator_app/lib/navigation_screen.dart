@@ -1588,7 +1588,9 @@ class _NavigationScreenState extends State<NavigationScreen> {
         top: 0,
         left: 0,
         right: 0,
-        bottom: _navigating ? null : MediaQuery.viewInsetsOf(context).bottom,
+        bottom: _navigating || MediaQuery.viewInsetsOf(context).bottom == 0
+            ? null
+            : MediaQuery.viewInsetsOf(context).bottom,
         child: SafeArea(
           bottom: false,
           child: Padding(
