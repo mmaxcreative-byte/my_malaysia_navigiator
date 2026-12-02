@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:navigator_app/geo_utils.dart';
 import 'package:navigator_app/instructions_ms.dart';
 import 'package:navigator_app/models.dart';
+import 'package:navigator_app/mapbox_api.dart';
 
 NavStep _step(String type, [String modifier = '', String name = '', int? exit]) =>
     NavStep(
@@ -17,6 +18,25 @@ NavStep _step(String type, [String modifier = '', String name = '', int? exit]) 
     );
 
 void main() {
+  test('Carian premis memberi keutamaan pada nama bank dan perkataan tepat', () {
+    const correct = PlaceResult(
+      name: 'Bank Islam Banting',
+      address: 'Banting, Selangor',
+      location: LatLng(2.815, 101.502),
+    );
+    const wrong = PlaceResult(
+      name: 'Bank Lain',
+      address: 'Jalan Islam, Banting',
+      location: LatLng(2.814, 101.501),
+    );
+    expect(MapboxApi.scorePlace(correct, 'Bank Islam Banting'),
+        greaterThan(MapboxApi.scorePlace(wrong, 'Bank Islam Banting')));
+    expect(MapboxApi.scorePlace(correct, 'islam'),
+        greaterThan(MapboxApi.scorePlace(wrong, 'islam')));
+    expect(MapboxApi.scorePlace(correct, 'Bant'),
+        0); // Padanan serpihan tidak dibenarkan.
+  });
+
   test('arahan Bahasa Melayu', () {
     expect(instructionFor(_step('turn', 'left', 'Jalan Duta')),
         'Belok kiri ke Jalan Duta');
