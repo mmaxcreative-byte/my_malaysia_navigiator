@@ -50,10 +50,16 @@ void main() {
 
     const actual = PlaceResult(
       name: 'Bank Islam Malaysia Berhad',
-      address: 'Putra Heights, Subang Jaya, Selangor',
+      address: 'Jalan Putra Mahkota 7/7A, Putra Heights, Selangor',
       location: LatLng(3.000, 101.550),
     );
     expect(MapboxApi.isPutraHeightsBankIslamPlace(actual), isTrue);
+    const ambiguous = PlaceResult(
+      name: 'Bank Islam',
+      address: 'Putra Heights, Selangor',
+      location: LatLng(3.002, 101.552),
+    );
+    expect(MapboxApi.isPutraHeightsBankIslamPlace(ambiguous), isFalse);
 
     const matchedStreet = PlaceResult(
       name: '42A Jalan Putra Mahkota 7/7A',
