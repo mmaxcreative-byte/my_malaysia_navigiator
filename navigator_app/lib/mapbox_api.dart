@@ -97,6 +97,12 @@ class MapboxApi {
     }
 
     if (scores.isEmpty) return const [];
+    // Jangan tunjuk hasil jauh dengan nama/alamat tidak berkaitan.
+    // Sekurang-kurangnya satu token penuh mesti sepadan.
+    scores.removeWhere((place, score) =>
+        score <= 0 || !_tokens('${place.name} ${place.address}')
+            .any(tokens.contains));
+    if (scores.isEmpty) return const [];
     final list = scores.keys.toList()
       ..sort((a, b) {
         final byScore = scores[b]!.compareTo(scores[a]!);
