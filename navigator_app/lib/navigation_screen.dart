@@ -1802,9 +1802,43 @@ class _NavigationScreenState extends State<NavigationScreen> {
     }
   }
 
+  Widget _homeShortcut({
+    required IconData icon,
+    required String title,
+    required VoidCallback onTap,
+    required ColorScheme scheme,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircleAvatar(
+              radius: _landscape ? 18 : 22,
+              backgroundColor: scheme.primaryContainer,
+              child: Icon(icon, color: scheme.onPrimaryContainer,
+                  size: _landscape ? 19 : 23),
+            ),
+            const SizedBox(height: 7),
+            Text(title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: _landscape ? 10 : 12,
+                    color: scheme.onSurface,
+                    fontWeight: FontWeight.w600)),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildSearch() {
     final scheme = Theme.of(context).colorScheme;
     final showFuelChip = _searchCtrl.text.isEmpty && _route == null;
+    final compactSearch = _landscape;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1862,19 +1896,73 @@ class _NavigationScreenState extends State<NavigationScreen> {
         ),
         if (showFuelChip)
           Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Wrap(
-              alignment: WrapAlignment.start,
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                ActionChip(avatar: const Icon(Icons.star),
-                  label: const Text('Lokasi tersimpan'),
-                  onPressed: _openSavedPlaces),
-                ActionChip(avatar: const Icon(Icons.place),
-                  label: const Text('Tempat berdekatan'),
-                  onPressed: _findNearby),
-              ],
+            padding: const EdgeInsets.only(top: 10),
+            child: Material(
+              color: scheme.surface,
+              elevation: 5,
+              borderRadius: BorderRadius.circular(20),
+              clipBehavior: Clip.antiAlias,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (!compactSearch)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(9, 2, 9, 8),
+                        child: Row(
+                          children: [
+                            Icon(Icons.explore, color: scheme.primary, size: 18),
+                            const SizedBox(width: 7),
+                            Text('Jelajah Malaysia',
+                                style: TextStyle(
+                                  color: scheme.onSurface,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 14,
+                                )),
+                          ],
+                        ),
+                      ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _homeShortcut(
+                            icon: Icons.home_rounded,
+                            title: 'Rumah',
+                            onTap: () => _openSavedPlaces(),
+                            scheme: scheme,
+                          ),
+                        ),
+                        Expanded(
+                          child: _homeShortcut(
+                            icon: Icons.work_rounded,
+                            title: 'Pejabat',
+                            onTap: () => _openSavedPlaces(),
+                            scheme: scheme,
+                          ),
+                        ),
+                        Expanded(
+                          child: _homeShortcut(
+                            icon: Icons.star_rounded,
+                            title: 'Favourite',
+                            onTap: _openSavedPlaces,
+                            scheme: scheme,
+                          ),
+                        ),
+                        Expanded(
+                          child: _homeShortcut(
+                            icon: Icons.place_rounded,
+                            title: 'Nearby',
+                            onTap: _findNearby,
+                            scheme: scheme,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
         if (_results.isNotEmpty || _searchMessage != null)
