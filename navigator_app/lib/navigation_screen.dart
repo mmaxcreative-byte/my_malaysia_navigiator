@@ -824,42 +824,71 @@ class _NavigationScreenState extends State<NavigationScreen> {
     try {
       final prefs = await SharedPreferences.getInstance();
       final entries = prefs.getStringList('saved_places_v6') ?? <String>[];
+      final records = <({String raw, String kind, PlaceResult place})>[];
+      for (final entry in entries) {
+        try {
+          final item = jsonDecode(entry);
+          if (item is! Map || item['kind'] is! String ||
+              item['name'] is! String || item['address'] is! String ||
+              item['lat'] is! num || item['lng'] is! num) continue;
+          records.add((
+            raw: entry,
+            kind: item['kind'] as String,
+            place: PlaceResult(
+              name: item['name'] as String,
+              address: item['address'] as String,
+              location: LatLng((item['lat'] as num).toDouble(),
+                  (item['lng'] as num).toDouble()),
+            ),
+          ));
+        } catch (_) {
+          // Rekod lama atau rosak tidak sepatutnya menghalang lokasi lain.
+        }
+      }
       if (!mounted) return;
       final chosen = await showModalBottomSheet<PlaceResult>(
         context: context,
         showDragHandle: true,
-        builder: (ctx) => StatefulBuilder(builder: (ctx, refresh) => SafeArea(
-          child: ListView(
-            children: [
-              const ListTile(title: Text('Rumah, Pejabat & Favourite'),
-                subtitle: Text('Tekan ikon bintang pada hasil carian untuk menyimpan.')),
-              for (final entry in entries)
-                Builder(builder: (_) {
-                  final item = jsonDecode(entry) as Map;
-                  return ListTile(
-                    leading: const Icon(Icons.star),
-                    title: Text('${item['kind']} · ${item['name']}'),
-                    subtitle: Text(item['address'] as String),
-                    trailing: IconButton(icon: const Icon(Icons.delete_outline),
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, refresh) => SafeArea(
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                const ListTile(
+                  title: Text('Rumah, Pejabat & Favourite'),
+                  subtitle: Text('Tekan bintang pada hasil carian untuk simpan.'),
+                ),
+                if (records.isEmpty)
+                  const ListTile(title: Text('Tiada lokasi disimpan')),
+                for (final item in records)
+                  ListTile(
+                    leading: Icon(switch (item.kind) {
+                      'Rumah' => Icons.home_rounded,
+                      'Pejabat' => Icons.work_rounded,
+                      _ => Icons.star_rounded,
+                    }),
+                    title: Text('${item.kind} · ${item.place.name}'),
+                    subtitle: Text(item.place.address),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.delete_outline),
                       tooltip: 'Padam lokasi',
                       onPressed: () async {
-                        final next = entries.where((e) => e != entry).toList();
+                        final next = entries.where((e) => e != item.raw).toList();
                         if (await prefs.setStringList('saved_places_v6', next) &&
                             ctx.mounted) {
-                          refresh(() => entries.remove(entry));
+                          refresh(() {
+                            entries.remove(item.raw);
+                            records.remove(item);
+                          });
                         }
-                      }),
-                    onTap: () => Navigator.of(ctx).pop(PlaceResult(
-                      name: item['name'] as String,
-                      address: item['address'] as String,
-                      location: LatLng((item['lat'] as num).toDouble(),
-                          (item['lng'] as num).toDouble()),
-                    )),
-                  );
-                }),
-            ],
+                      },
+                    ),
+                    onTap: () => Navigator.of(ctx).pop(item.place),
+                  ),
+              ],
+            ),
           ),
-        )),
+        ),
       );
       if (mounted && chosen != null) await _selectPlace(chosen);
     } catch (_) {
