@@ -331,7 +331,11 @@ class MapboxApi {
         .where((route) => route.coordinates.length > 1 &&
             (!avoidTolls || !route.hasToll))
         .toList();
-    if (result.isEmpty) throw MapboxApiException('Laluan tidak dijumpai.');
+    if (result.isEmpty) {
+      throw MapboxApiException(avoidTolls
+          ? 'Laluan tanpa tol tidak dijumpai.'
+          : 'Laluan tidak dijumpai.');
+    }
     return result;
   }
 
