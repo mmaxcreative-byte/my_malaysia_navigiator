@@ -152,6 +152,9 @@ class _NavigationScreenState extends State<NavigationScreen> {
     _night = _computeNight(); // sama dengan nilai awal nightMode
     _themeTimer =
         Timer.periodic(const Duration(minutes: 1), (_) => _applyTheme());
+    _searchFocus.addListener(() {
+      if (mounted) setState(() {});
+    });
     _initVoice();
     _keepScreenOn();
     _initLocation();
@@ -1544,7 +1547,11 @@ class _NavigationScreenState extends State<NavigationScreen> {
         body: Stack(
           children: [
             Positioned.fill(child: _mapView),
-            if (_homeMode) const Positioned.fill(child: HomeBackground()),
+            if (_homeMode && !_searchFocus.hasFocus)
+              const Positioned.fill(child: HomeBackground()),
+            if (_homeMode && _searchFocus.hasFocus)
+              const Positioned.fill(
+                  child: ColoredBox(color: Color(0xFF06152E))),
             if (_landscape) ..._buildLandscape() else ..._buildPortrait(),
             if (keyboardVisible)
               Positioned(
@@ -1593,9 +1600,11 @@ class _NavigationScreenState extends State<NavigationScreen> {
         top: 0,
         left: 0,
         right: 0,
-        bottom: _navigating || MediaQuery.viewInsetsOf(context).bottom == 0
+        bottom: _navigating
             ? null
-            : MediaQuery.viewInsetsOf(context).bottom,
+            : MediaQuery.viewInsetsOf(context).bottom > 0
+                ? MediaQuery.viewInsetsOf(context).bottom
+                : _homeMode ? 154 : null,
         child: SafeArea(
           bottom: false,
           child: Padding(
@@ -2111,12 +2120,27 @@ class _NavigationScreenState extends State<NavigationScreen> {
 
   Widget _buildSearch() {
     final scheme = Theme.of(context).colorScheme;
-    final showShortcuts = _searchCtrl.text.isEmpty && _homeMode;
+    final searchingPage = _homeMode && _searchFocus.hasFocus;
+    final showShortcuts =
+        _searchCtrl.text.isEmpty && _homeMode && !searchingPage;
     final compactSearch = _landscape;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (searchingPage) ...[
+          const Padding(
+            padding: EdgeInsets.fromLTRB(8, 10, 8, 18),
+            child: Text(
+              'Carian Destinasi',
+              style: TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w900,
+                fontSize: 23,
+              ),
+            ),
+          ),
+        ],
         if (showShortcuts) ...[
           HomeHeader(compact: compactSearch),
           SizedBox(height: compactSearch ? 8 : 12),
@@ -2175,6 +2199,30 @@ class _NavigationScreenState extends State<NavigationScreen> {
             ),
           ),
         ),
+        if (searchingPage) ...[
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              for (final query in const [
+                'Bank Islam Putra Heights',
+                'Bank Islam',
+                'ATM berdekatan',
+              ])
+                ActionChip(
+                  label: Text(query),
+                  avatar: const Icon(Icons.travel_explore, size: 16),
+                  onPressed: () {
+                    _searchCtrl.text = query;
+                    _searchCtrl.selection = TextSelection.collapsed(
+                        offset: query.length);
+                    _runSearch(query);
+                  },
+                ),
+            ],
+          ),
+        ],
         if (showShortcuts) ...[
           SizedBox(height: compactSearch ? 8 : 12),
           HomeTileRow(tiles: _bottomTiles(), compact: compactSearch),
@@ -2195,8 +2243,8 @@ class _NavigationScreenState extends State<NavigationScreen> {
                   SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'Navigasi pintar untuk Malaysia • Laluan, '
-                      'tol dan amaran semasa tersedia',
+                      'Navigasi pintar Malaysia • Semak laluan, '
+                      'tol dan amaran cuaca',
                       style: TextStyle(
                         color: Color(0xFFE4F7FF),
                         fontSize: 12,
