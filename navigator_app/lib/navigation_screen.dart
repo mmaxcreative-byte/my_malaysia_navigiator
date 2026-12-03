@@ -2088,26 +2088,25 @@ class _NavigationScreenState extends State<NavigationScreen> {
       );
 
   List<V6Tile> _topTiles() => [
-        _tile(Icons.home_rounded, 'Rumah', const Color(0xFF1D5FD0),
+        _tile(Icons.home_rounded, 'Rumah', const Color(0xFF124EAC),
             () => _openSavedPlaceKind(SavedKind.home)),
-        _tile(Icons.work_rounded, 'Pejabat', const Color(0xFF0C7FA6),
+        _tile(Icons.work_rounded, 'Pejabat', const Color(0xFF007D88),
             () => _openSavedPlaceKind(SavedKind.work)),
-        _tile(Icons.star_rounded, 'Favourite', const Color(0xFFB7791F),
+        _tile(Icons.star_rounded, 'Favourite', const Color(0xFF9A6A12),
             () => _openSavedPlaces()),
-        _tile(Icons.place_rounded, 'Berdekatan', const Color(0xFF6B3FC4),
+        _tile(Icons.place_rounded, 'Berdekatan', const Color(0xFF6636B0),
             _findNearby),
       ];
 
   List<V6Tile> _bottomTiles() => [
-        _tile(Icons.add_road, 'Pilihan Laluan', const Color(0xFF1E7A45),
-            _openRouteChoices),
+        _tile(Icons.add_road_rounded, 'Pilihan Laluan',
+            const Color(0xFF126547), _openRouteChoices),
         _tile(Icons.toll_rounded, 'Kadar Tol Malaysia',
-            const Color(0xFF1B4F8F), _openTollRates),
+            const Color(0xFF164F8F), _openTollRates),
         _tile(Icons.warning_amber_rounded, 'Amaran Jalan Raya',
-            const Color(0xFF7A2E5C), _openAlerts,
-            badge: _weatherCount),
-        _tile(Icons.settings_rounded, 'Tetapan', const Color(0xFF243B63),
-            _openSettings),
+            const Color(0xFF8D2350), _openAlerts, badge: _weatherCount),
+        _tile(Icons.settings_rounded, 'Tetapan',
+            const Color(0xFF274676), _openSettings),
       ];
 
   Widget _buildSearch() {
@@ -2137,7 +2136,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
             },
             style: TextStyle(color: scheme.onSurface, fontSize: 16),
             decoration: InputDecoration(
-              hintText: 'Cari destinasi, contoh: Masjid Putrajaya',
+              hintText: 'Cari destinasi, contoh: Bank Islam Putra Heights',
               hintStyle: TextStyle(
                 color: scheme.onSurfaceVariant,
                 fontWeight: FontWeight.w600,
@@ -2176,11 +2175,40 @@ class _NavigationScreenState extends State<NavigationScreen> {
             ),
           ),
         ),
-        if (showShortcuts)
-          Padding(
-            padding: EdgeInsets.only(top: compactSearch ? 6 : 10),
-            child: HomeTileRow(tiles: _bottomTiles(), compact: compactSearch),
-          ),
+        if (showShortcuts) ...[
+          SizedBox(height: compactSearch ? 8 : 12),
+          HomeTileRow(tiles: _bottomTiles(), compact: compactSearch),
+          if (!compactSearch) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.symmetric(
+                  horizontal: 14, vertical: 11),
+              decoration: BoxDecoration(
+                color: const Color(0xDD092B52),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: const Color(0xFF1889BB)),
+              ),
+              child: const Row(
+                children: [
+                  Icon(Icons.shield_outlined,
+                      color: Color(0xFF47E8E5), size: 22),
+                  SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Navigasi pintar untuk Malaysia • Laluan, '
+                      'tol dan amaran semasa tersedia',
+                      style: TextStyle(
+                        color: Color(0xFFE4F7FF),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
         if ((_results.isNotEmpty || _searchMessage != null) &&
             _searchCtrl.text.trim().length >= 3)
           Padding(
