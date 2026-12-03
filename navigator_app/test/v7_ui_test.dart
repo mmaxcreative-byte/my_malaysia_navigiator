@@ -2,6 +2,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:navigator_app/pages.dart';
 import 'package:navigator_app/v6_ui.dart';
+import 'package:navigator_app/widgets.dart';
+import 'package:navigator_app/models.dart';
 
 void main() {
   testWidgets('V7 hero uses current version and Malaysia tagline',
@@ -33,6 +35,45 @@ void main() {
       await tester.pump();
     }
     expect(tapped, ['home', 'map', 'trips', 'settings']);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Route filter changes the actual visible route cards',
+      (tester) async {
+    NavRoute route({bool toll = false}) => NavRoute(
+      distance: 10000,
+      duration: 900,
+      coordinates: const [],
+      steps: const [],
+      hasToll: toll,
+      avoidTolls: !toll,
+    );
+    final toll = route(toll: true);
+    final free = route();
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: RouteOptionsSheet(
+          options: [toll, free],
+          selected: toll,
+          quotes: const {},
+          destinationName: 'Bank Islam Putra Heights',
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('route-option-0')), findsOneWidget);
+    expect(find.byKey(const ValueKey('route-option-1')), findsOneWidget);
+    expect(find.textContaining('Bank Islam Putra Heights'), findsOneWidget);
+
+    await tester.tap(find.text('Tanpa Tol'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('route-option-0')), findsNothing);
+    expect(find.byKey(const ValueKey('route-option-1')), findsOneWidget);
+
+    await tester.tap(find.text('Bertol'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('route-option-0')), findsOneWidget);
+    expect(find.byKey(const ValueKey('route-option-1')), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
