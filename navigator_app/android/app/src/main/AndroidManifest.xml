@@ -5,7 +5,7 @@
     <application
         android:label="MY Navigator"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@drawable/navigator_launcher">
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -43,6 +43,11 @@
         <!-- Diperlukan untuk suara arahan (Text-to-Speech) pada Android 11+ -->
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE"/>
+        </intent>
+        <!-- Pautan "Cari di Google Maps" (url_launcher) -->
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="https"/>
         </intent>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>

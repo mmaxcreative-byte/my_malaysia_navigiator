@@ -1,17 +1,26 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:geolocator/geolocator.dart' as geo;
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart' as mb;
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+import 'alerts_api.dart';
 import 'app_theme.dart';
 import 'config.dart';
 import 'geo_utils.dart';
 import 'instructions_ms.dart';
 import 'mapbox_api.dart';
 import 'models.dart';
+import 'pages.dart';
+import 'puck.dart';
+import 'saved_places.dart';
+import 'toll_api.dart';
+import 'v6_ui.dart';
 import 'voice.dart';
 import 'widgets.dart';
 
@@ -24,6 +33,16 @@ const Duration _rerouteCooldown = Duration(seconds: 15);
 /// Pilihan tema: ikut waktu, sentiasa siang, sentiasa malam.
 enum ThemePref { auto, day, night }
 
+enum NavigationView {
+  standard('Paparan 1 · Standard', 0),
+  closer('Paparan 2 · Lebih dekat', 0.6);
+
+  const NavigationView(this.label, this.zoomOffset);
+
+  final String label;
+  final double zoomOffset;
+}
+
 class NavigationScreen extends StatefulWidget {
   const NavigationScreen({super.key});
 
@@ -32,20 +51,29 @@ class NavigationScreen extends StatefulWidget {
 }
 
 class _NavigationScreenState extends State<NavigationScreen> {
-  final MapboxApi _api = MapboxApi(kMapboxToken);
+  final MapboxApi _api =
+      MapboxApi(kMapboxToken, googlePlacesKey: kGooglePlacesKey);
   final VoiceGuide _voice = VoiceGuide();
+  final TollRates _tollRates = TollRates();
 
   // Peta
   mb.MapboxMap? _map;
   mb.PolylineAnnotationManager? _lineManager;
-  mb.CircleAnnotationManager? _markerManager;
+  mb.CircleAnnotationManager? _stopManager;
+  mb.PointAnnotationManager? _destinationManager;
+  Future<Uint8List?>? _destinationIcon;
+  Future<void> _markerDrawing = Future<void>.value();
   mb.CircleAnnotationManager? _fuelManager;
+  mb.PointAnnotationManager? _signalManager;
+  Future<Uint8List?>? _signalIcon;
+  Future<void> _routeDrawing = Future<void>.value();
 
   // Tema
   ThemePref _themePref = ThemePref.auto;
   late bool _night;
-  late final String _initialStyle;
-  late String _currentStyle;
+  bool _show3d = true;
+  NavigationView _navigationView = NavigationView.standard;
+  Uint8List? _arrowPuck;
   Timer? _themeTimer;
 
   // Susun atur (dikemas kini dalam build)
@@ -56,7 +84,16 @@ class _NavigationScreenState extends State<NavigationScreen> {
   // Carian
   final TextEditingController _searchCtrl = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
+
+  /// Kunci tetap untuk kotak carian: bila jubin laman utama hilang selepas
+  /// huruf pertama ditaip, kotak carian kekal sama (papan kekunci tidak
+  /// tertutup).
+  final GlobalKey _searchBoxKey = GlobalKey(debugLabel: 'searchBox');
+
+  /// Pengguna memilih "Lihat peta" dari laman utama.
+  bool _showMap = false;
   Timer? _debounce;
+  int _searchRevision = 0;
   List<PlaceResult> _results = [];
   bool _searching = false;
   String? _searchMessage;
@@ -73,8 +110,14 @@ class _NavigationScreenState extends State<NavigationScreen> {
   PlaceResult? _destination;
   PlaceResult? _stop;
   NavRoute? _route;
+  List<NavRoute> _routeOptions = [];
+  Map<NavRoute, Future<double?>> _tollQuotes = {};
+  int _routeRevision = 0;
   List<PlaceResult> _fuelResults = [];
   bool _loadingRoute = false;
+  // Kekalkan pilihan pengguna semasa GPS memerlukan pengiraan semula.
+  bool _preferNoTolls = false;
+  bool _showOptionsOnRoute = false;
   bool _navigating = false;
   bool _arrived = false;
   bool _followUser = true;
@@ -84,6 +127,8 @@ class _NavigationScreenState extends State<NavigationScreen> {
   double _remainingDistance = 0;
   double _remainingDuration = 0;
   double? _limitKmh;
+  int _overspeedSamples = 0;
+  DateTime _lastSpeedWarning = DateTime.fromMillisecondsSinceEpoch(0);
   RouteIncident? _incidentAhead;
   double _incidentDist = 0;
   int _offRouteCount = 0;
@@ -97,17 +142,30 @@ class _NavigationScreenState extends State<NavigationScreen> {
   final Set<int> _announcedIncidents = {};
   String? _speechPrefix;
 
+  // Amaran
+  int? _dismissedIncident;
+  int _weatherCount = 0;
+
   @override
   void initState() {
     super.initState();
     _night = _computeNight(); // sama dengan nilai awal nightMode
-    _initialStyle = _night ? kStyleNight : kStyleDay;
-    _currentStyle = _initialStyle;
     _themeTimer =
         Timer.periodic(const Duration(minutes: 1), (_) => _applyTheme());
     _initVoice();
     _keepScreenOn();
     _initLocation();
+    _loadWeatherCount();
+  }
+
+  /// Bilangan amaran cuaca rasmi aktif (lencana pada jubin Amaran).
+  Future<void> _loadWeatherCount() async {
+    try {
+      final list = await WeatherWarnings.fetch();
+      if (mounted) setState(() => _weatherCount = list.length);
+    } catch (_) {
+      // Tidak kritikal.
+    }
   }
 
   @override
@@ -160,30 +218,36 @@ class _NavigationScreenState extends State<NavigationScreen> {
     }
   }
 
-  Future<void> _applyTheme() async {
+  /// Dipanggil setiap minit oleh pemasa. Hanya lukis semula peta bila
+  /// siang/malam benar-benar bertukar (elak peta berkelip setiap minit).
+  Future<void> _applyTheme({bool force = false}) async {
     final night = _computeNight();
+    if (!force && night == _night) return;
     if (night != _night && mounted) setState(() => _night = night);
     nightMode.value = night;
-    final uri = night ? kStyleNight : kStyleDay;
-    if (uri == _currentStyle) return;
-    _currentStyle = uri;
-    try {
-      await _map?.style.setStyleURI(uri);
-    } catch (_) {}
+    await _applyMapLook();
     // Warna laluan berbeza ikut tema.
-    final route = _route;
-    if (route != null) await _drawRoute(route);
+    await _refreshRouteDrawing();
   }
 
-  void _cycleTheme() {
-    final next = ThemePref.values[(_themePref.index + 1) % 3];
-    setState(() => _themePref = next);
-    _toast(switch (next) {
-      ThemePref.auto => 'Tema: Auto (siang 7 pagi – 7 malam)',
-      ThemePref.day => 'Tema: Siang',
-      ThemePref.night => 'Tema: Malam',
-    });
-    _applyTheme();
+  /// Peta Standard: pencahayaan siang/malam dan bangunan 3D.
+  Future<void> _applyMapLook() async {
+    final style = _map?.style;
+    if (style == null) return;
+    try {
+      await style.setStyleImportConfigProperty(
+          'basemap', 'lightPreset', _night ? 'night' : 'day');
+      await style.setStyleImportConfigProperty(
+          'basemap', 'show3dObjects', _show3d);
+      // Kekalkan nama jalan, nombor lebuh raya dan POI jelas pada
+      // peta Malaysia; tetapan ini disokong oleh Mapbox Standard.
+      await style.setStyleImportConfigProperty(
+          'basemap', 'showRoadLabels', true);
+      await style.setStyleImportConfigProperty(
+          'basemap', 'showPlaceLabels', true);
+      await style.setStyleImportConfigProperty(
+          'basemap', 'showPointOfInterestLabels', true);
+    } catch (_) {}
   }
 
   // ---------------------------------------------------------------------
@@ -238,13 +302,31 @@ class _NavigationScreenState extends State<NavigationScreen> {
   Future<void> _enablePuck() async {
     final map = _map;
     if (map == null || !_locationReady) return;
+    // Anak panah berputar mengikut arah pergerakan kenderaan.
+    _arrowPuck ??= await buildArrowPuck();
+    final arrow = _arrowPuck;
     try {
       await map.location.updateSettings(mb.LocationComponentSettings(
         enabled: true,
-        pulsingEnabled: true,
+        pulsingEnabled: false,
+        showAccuracyRing: false,
         puckBearingEnabled: true,
+        puckBearing: mb.PuckBearing.COURSE,
+        locationPuck: arrow == null
+            ? null
+            : mb.LocationPuck(
+                locationPuck2D: mb.LocationPuck2D(bearingImage: arrow),
+              ),
       ));
-    } catch (_) {}
+    } catch (_) {
+      // Sandaran: ikon lalai Mapbox.
+      try {
+        await map.location.updateSettings(mb.LocationComponentSettings(
+          enabled: true,
+          puckBearingEnabled: true,
+        ));
+      } catch (_) {}
+    }
   }
 
   void _onPosition(geo.Position p) {
@@ -276,22 +358,28 @@ class _NavigationScreenState extends State<NavigationScreen> {
     try {
       _lineManager = await map.annotations.createPolylineAnnotationManager();
       _fuelManager = await map.annotations.createCircleAnnotationManager();
-      _markerManager = await map.annotations.createCircleAnnotationManager();
+      _stopManager = await map.annotations.createCircleAnnotationManager();
+      _signalManager = await map.annotations.createPointAnnotationManager();
+      _destinationManager = await map.annotations.createPointAnnotationManager();
+      await _destinationManager?.setIconAllowOverlap(true);
+      await _destinationManager?.setIconIgnorePlacement(true);
     } catch (_) {}
     try {
       // Buang pembaris jarak di atas kiri (tidak berguna semasa memandu).
       await map.scaleBar.updateSettings(mb.ScaleBarSettings(enabled: false));
     } catch (_) {}
     await _enablePuck();
+    await _refreshRouteDrawing();
+    await _drawMarkers();
     final pos = _myPos;
     if (pos != null) await _flyTo(pos, zoom: 15);
   }
 
   /// Dipanggil setiap kali gaya peta siap dimuatkan (termasuk tukar tema).
   Future<void> _onStyleLoaded() async {
+    await _applyMapLook();
     await _enablePuck();
-    final route = _route;
-    if (route != null) await _drawRoute(route);
+    await _refreshRouteDrawing();
     await _drawMarkers();
     await _drawFuelMarkers();
   }
@@ -306,7 +394,8 @@ class _NavigationScreenState extends State<NavigationScreen> {
         mb.CameraOptions(
           center: _pt(p),
           zoom: zoom,
-          pitch: 0,
+          // Paparan 3D ringan apabila pengguna meneliti jalan/POI.
+          pitch: _show3d && zoom >= 15 ? 35 : 0,
           bearing: 0,
           padding: _sidePadding(),
         ),
@@ -333,12 +422,13 @@ class _NavigationScreenState extends State<NavigationScreen> {
             right: 0)
         : mb.MbxEdgeInsets(
             top: _screen.height * 0.40, left: 0, bottom: 0, right: 0);
+    final baseZoom = _speedKmh > 80 ? 15.5 : (_speedKmh > 50 ? 16.3 : 17.0);
     try {
       await map.easeTo(
         mb.CameraOptions(
           center: _pt(pos),
-          zoom: _speedKmh > 80 ? 15.5 : (_speedKmh > 50 ? 16.3 : 17),
-          pitch: 55,
+          zoom: baseZoom + _navigationView.zoomOffset,
+          pitch: _show3d ? 60 : 0,
           bearing: _heading,
           padding: padding,
         ),
@@ -384,13 +474,107 @@ class _NavigationScreenState extends State<NavigationScreen> {
   int _congestionColor(String level) {
     switch (level) {
       case 'moderate':
-        return 0xFFFFA000;
+        return _night ? 0xFFFFBD52 : 0xFFFFA000;
       case 'heavy':
-        return 0xFFE53935;
+        return _night ? 0xFFFF7262 : 0xFFE53935;
       case 'severe':
-        return 0xFF8B0000;
+        return _night ? 0xFFFF4E9B : 0xFF8B0000;
       default:
-        return _night ? 0xFF4FC3F7 : 0xFF1A73E8;
+        return _night ? 0xFF49D8FA : 0xFF00B5E4;
+    }
+  }
+
+  Future<void> _refreshRouteDrawing() {
+    _routeDrawing = _routeDrawing.then((_) async {
+      if (!mounted) return;
+      final route = _route;
+      if (route == null) {
+        try {
+          await _lineManager?.deleteAll();
+        } catch (_) {}
+      } else {
+        await _drawRoute(route);
+      }
+      await _drawSignals(route);
+    });
+    return _routeDrawing;
+  }
+
+  Future<void> _drawSignals(NavRoute? route) async {
+    final manager = _signalManager;
+    if (manager == null) return;
+    try {
+      await manager.deleteAll();
+      if (route == null || route.trafficSignals.isEmpty) return;
+      final png = await (_signalIcon ??= _makeSignalIcon());
+      if (png == null || !mounted || _route != route) return;
+      await manager.createMulti([
+        for (final signal in route.trafficSignals)
+          mb.PointAnnotationOptions(geometry: _pt(signal), image: png),
+      ]);
+    } catch (_) {}
+  }
+
+  Future<Uint8List?> _makeSignalIcon() async {
+    const size = 28;
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    final paint = Paint()..color = const Color(0xFFFFFFFF);
+    canvas.drawCircle(const Offset(14, 14), 13, paint);
+    paint.color = const Color(0xFF162538);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(const Rect.fromLTWH(8, 3, 12, 22),
+          const Radius.circular(4)),
+      paint,
+    );
+    const colors = [Color(0xFFFF6363), Color(0xFFFFCA57), Color(0xFF53E6A1)];
+    for (var i = 0; i < colors.length; i++) {
+      paint.color = colors[i];
+      canvas.drawCircle(Offset(14, 8 + i * 6.0), 2, paint);
+    }
+    return _encodeMarker(recorder.endRecording(), size, size);
+  }
+
+  Future<Uint8List?> _makeDestinationIcon() {
+    const width = 48;
+    const height = 58;
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    final pin = Path()
+      ..moveTo(24, 55)
+      ..cubicTo(18, 48, 5, 33, 5, 23)
+      ..cubicTo(5, 12, 13, 4, 24, 4)
+      ..cubicTo(35, 4, 43, 12, 43, 23)
+      ..cubicTo(43, 33, 30, 48, 24, 55)
+      ..close();
+    canvas.drawPath(pin, Paint()..color = const Color(0xFFD62036));
+    canvas.drawPath(
+      pin,
+      Paint()
+        ..color = const Color(0xFFFFFFFF)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3
+        ..strokeJoin = StrokeJoin.round,
+    );
+    canvas.drawCircle(
+      const Offset(24, 23),
+      6.5,
+      Paint()..color = const Color(0xFFFFFFFF),
+    );
+    return _encodeMarker(recorder.endRecording(), width, height);
+  }
+
+  Future<Uint8List?> _encodeMarker(ui.Picture picture, int width, int height) async {
+    try {
+      final image = await picture.toImage(width, height);
+      try {
+        return (await image.toByteData(format: ui.ImageByteFormat.png))
+            ?.buffer.asUint8List();
+      } finally {
+        image.dispose();
+      }
+    } finally {
+      picture.dispose();
     }
   }
 
@@ -407,11 +591,33 @@ class _NavigationScreenState extends State<NavigationScreen> {
             coordinates: pts.map((c) => mb.Position(c.lng, c.lat)).toList(),
           );
 
+      final all = line(coords);
       final options = <mb.PolylineAnnotationOptions>[
+        if (!_navigating)
+          for (final alternative in _routeOptions)
+            if (alternative != route)
+              mb.PolylineAnnotationOptions(
+                geometry: line(alternative.coordinates),
+                lineColor: _night ? 0xFFACBFD4 : 0xFF6D839F,
+                lineSortKey: 0,
+                lineWidth: 5,
+                lineOpacity: 0.8,
+              ),
+        // Cahaya lembut di sekeliling laluan.
         mb.PolylineAnnotationOptions(
-          geometry: line(coords),
-          lineColor: _night ? 0xFF01579B : 0xFF0B3D91,
-          lineWidth: 12,
+          geometry: all,
+          lineColor: _night ? 0xFF54DDF3 : 0xFF25C8EC,
+          lineWidth: 19,
+          lineOpacity: _night ? 0.34 : 0.20,
+          lineSortKey: 1,
+          lineBlur: 5,
+        ),
+        // Garis tepi memisahkan laluan daripada peta.
+        mb.PolylineAnnotationOptions(
+          geometry: all,
+          lineColor: _night ? 0xFF073553 : 0xFF073F61,
+          lineSortKey: 2,
+          lineWidth: _night ? 14 : 12,
         ),
       ];
 
@@ -425,7 +631,8 @@ class _NavigationScreenState extends State<NavigationScreen> {
           options.add(mb.PolylineAnnotationOptions(
             geometry: line(coords.sublist(start, i + 1)),
             lineColor: _congestionColor(level(start)),
-            lineWidth: 7,
+            lineSortKey: 3,
+            lineWidth: _night ? 10 : 8,
           ));
           start = i;
         }
@@ -434,32 +641,42 @@ class _NavigationScreenState extends State<NavigationScreen> {
     } catch (_) {}
   }
 
-  Future<void> _drawMarkers() async {
-    final manager = _markerManager;
-    if (manager == null) return;
-    try {
-      await manager.deleteAll();
-      final dest = _destination;
-      if (dest != null) {
-        await manager.create(mb.CircleAnnotationOptions(
-          geometry: _pt(dest.location),
-          circleColor: 0xFFE53935,
-          circleRadius: 10,
-          circleStrokeColor: 0xFFFFFFFF,
-          circleStrokeWidth: 3,
-        ));
-      }
-      final stop = _stop;
-      if (stop != null) {
-        await manager.create(mb.CircleAnnotationOptions(
-          geometry: _pt(stop.location),
-          circleColor: 0xFFF57C00,
-          circleRadius: 9,
-          circleStrokeColor: 0xFFFFFFFF,
-          circleStrokeWidth: 3,
-        ));
-      }
-    } catch (_) {}
+  Future<void> _drawMarkers() {
+    _markerDrawing = _markerDrawing.then((_) async {
+      if (!mounted) return;
+      final destinationManager = _destinationManager;
+      final stopManager = _stopManager;
+      try {
+        await destinationManager?.deleteAll();
+        final dest = _destination;
+        if (destinationManager != null && dest != null) {
+          final pin = await (_destinationIcon ??= _makeDestinationIcon());
+          if (pin != null && mounted && _destination == dest) {
+            await destinationManager.create(mb.PointAnnotationOptions(
+              geometry: _pt(dest.location),
+              image: pin,
+              iconAnchor: mb.IconAnchor.BOTTOM,
+              iconSize: 0.8,
+            ));
+          }
+        }
+      } catch (_) {}
+      if (!mounted) return;
+      try {
+        await stopManager?.deleteAll();
+        final stop = _stop;
+        if (stopManager != null && stop != null) {
+          await stopManager.create(mb.CircleAnnotationOptions(
+            geometry: _pt(stop.location),
+            circleColor: 0xFFF57C00,
+            circleRadius: 9,
+            circleStrokeColor: 0xFFFFFFFF,
+            circleStrokeWidth: 3,
+          ));
+        }
+      } catch (_) {}
+    });
+    return _markerDrawing;
   }
 
   Future<void> _drawFuelMarkers() async {
@@ -486,52 +703,64 @@ class _NavigationScreenState extends State<NavigationScreen> {
   // ---------------------------------------------------------------------
 
   void _onSearchChanged(String text) {
-    _debounce?.cancel();
+    setState(_invalidateSearch);
     final q = text.trim();
-    if (q.length < 3) {
-      setState(() {
-        _results = [];
-        _searchMessage = null;
-        _searching = false;
-      });
-      return;
+    if (q.length >= 3) {
+      _debounce = Timer(const Duration(milliseconds: 450), () => _runSearch(q));
     }
-    _debounce = Timer(const Duration(milliseconds: 450), () => _runSearch(q));
+  }
+
+  void _invalidateSearch() {
+    _debounce?.cancel();
+    _searchRevision++;
+    _results = [];
+    _searchMessage = null;
+    _searching = false;
   }
 
   Future<void> _runSearch(String q) async {
     setState(() {
+      _invalidateSearch();
       _searching = true;
-      _searchMessage = null;
     });
+    final revision = _searchRevision;
+    List<PlaceResult> results = [];
+    String? message;
     try {
-      final results = await _api.search(q, near: _myPos);
-      if (!mounted || _searchCtrl.text.trim() != q) return;
-      setState(() {
-        _results = results;
-        _searchMessage = results.isEmpty ? 'Tiada hasil untuk "$q".' : null;
-      });
+      results = await _api.search(q, near: _myPos);
+      if (results.isEmpty) message = 'Tiada hasil untuk "$q".';
     } on MapboxApiException catch (e) {
-      if (mounted) setState(() => _searchMessage = e.message);
+      message = e.message;
     } catch (_) {
-      if (mounted) setState(() => _searchMessage = 'Carian gagal.');
-    } finally {
-      if (mounted) setState(() => _searching = false);
+      message = 'Carian gagal.';
     }
+    if (!mounted || revision != _searchRevision) return;
+    setState(() {
+      _results = results;
+      _searchMessage = message;
+      _searching = false;
+    });
   }
 
   Future<void> _selectPlace(PlaceResult place) async {
     _searchFocus.unfocus();
     setState(() {
       _searchCtrl.text = place.name;
-      _results = [];
-      _searchMessage = null;
+      _invalidateSearch();
       _destination = place;
+      _showOptionsOnRoute = true;
       _stop = null;
       _route = null;
+      _preferNoTolls = false;
+      _routeOptions = [];
+      _tollQuotes = {};
+      _loadingRoute = false;
+      _routeRevision++;
       _arrived = false;
     });
+    await _refreshRouteDrawing();
     await _drawMarkers();
+    if (!mounted || _destination != place) return;
     if (_myPos == null) {
       _toast('Menunggu lokasi GPS anda...');
       await _flyTo(place.location, zoom: 14);
@@ -543,6 +772,263 @@ class _NavigationScreenState extends State<NavigationScreen> {
   // ---------------------------------------------------------------------
   // Stesen minyak
   // ---------------------------------------------------------------------
+
+  Future<void> _savePlace(PlaceResult place) async {
+    final kind = await showModalBottomSheet<SavedKind>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final k in SavedKind.values)
+            ListTile(
+              leading: Icon(switch (k) {
+                SavedKind.home => Icons.home_rounded,
+                SavedKind.work => Icons.work_rounded,
+                SavedKind.favourite => Icons.star_rounded,
+              }),
+              title: Text(k == SavedKind.favourite ? 'Favourite' : k.label),
+              onTap: () => Navigator.of(ctx).pop(k),
+            ),
+        ],
+      )),
+    );
+    if (!mounted || kind == null) return;
+    try {
+      final ok = await SavedPlacesStore.save(kind, place);
+      if (mounted) _toast(ok ? 'Lokasi disimpan.' : 'Lokasi gagal disimpan.');
+    } catch (_) {
+      if (mounted) _toast('Lokasi gagal disimpan.');
+    }
+  }
+
+  Future<List<PlaceResult>> _searchPlaces(String q) =>
+      _api.search(q, near: _myPos);
+
+  /// Butang Rumah / Pejabat: terus navigasi jika hanya satu lokasi.
+  Future<void> _openSavedPlaceKind(SavedKind kind) async {
+    try {
+      final all = await SavedPlacesStore.load();
+      final matching = all.where((p) => p.kind == kind).toList();
+      if (!mounted) return;
+      if (matching.length == 1) {
+        await _selectPlace(matching.single.place);
+        return;
+      }
+      if (matching.isEmpty) {
+        _toast('Belum ada lokasi ${kind.label}. Tekan "Tambah Lokasi".');
+      }
+      await _openSavedPlaces(filter: kind);
+    } catch (_) {
+      if (mounted) _toast('Gagal membaca lokasi tersimpan.');
+    }
+  }
+
+  Future<void> _openSavedPlaces({SavedKind? filter}) async {
+    final chosen = await Navigator.of(context).push<PlaceResult>(
+      MaterialPageRoute(
+        builder: (_) => SavedPlacesPage(
+          search: _searchPlaces,
+          initialFilter: filter,
+          myPos: _myPos,
+        ),
+      ),
+    );
+    if (mounted && chosen != null) await _selectPlace(chosen);
+  }
+
+  Future<void> _findNearby() async {
+    final category = await Navigator.of(context).push<NearbyCategory>(
+      MaterialPageRoute(builder: (_) => const NearbyPage()),
+    );
+    if (!mounted || category == null) return;
+    if (category.categoryId == NearbyCategory.fuel.categoryId) {
+      await _findFuel();
+      return;
+    }
+    final pos = _myPos;
+    if (pos == null) {
+      _toast('Menunggu lokasi GPS anda...');
+      return;
+    }
+    _toast('Mencari ${category.label.toLowerCase()} berdekatan...');
+    try {
+      final list = await _api.nearbyCategory(
+          category.categoryId, category.fallbackQuery, near: pos);
+      if (!mounted) return;
+      list.sort((a, b) => distanceBetween(pos, a.location)
+          .compareTo(distanceBetween(pos, b.location)));
+      final nearby = list.where((p) =>
+          distanceBetween(pos, p.location) <= 25000).toList();
+      if (nearby.isEmpty) {
+        _toast('Tiada ${category.label.toLowerCase()} berdekatan.');
+        return;
+      }
+      final selected = await showModalBottomSheet<PlaceResult>(
+        context: context,
+        showDragHandle: true,
+        isScrollControlled: true,
+        builder: (ctx) => SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(ctx).height * 0.65,
+            ),
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                ListTile(
+                  leading: Icon(category.icon, color: category.color),
+                  title: Text('${category.label} berdekatan',
+                      style: Theme.of(ctx).textTheme.titleMedium),
+                ),
+                for (final p in nearby)
+                  ListTile(
+                    title: Text(p.name,
+                        maxLines: 1, overflow: TextOverflow.ellipsis),
+                    subtitle: Text(p.address,
+                        maxLines: 2, overflow: TextOverflow.ellipsis),
+                    trailing:
+                        Text(formatDistance(distanceBetween(pos, p.location))),
+                    onTap: () => Navigator.of(ctx).pop(p),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+      if (mounted && selected != null) {
+        if (_navigating && _destination != null) {
+          setState(() => _stop = selected);
+          await _drawMarkers();
+          _speechPrefix = 'Singgah di ${selected.name}.';
+          await _loadRoute(fit: false);
+        } else {
+          await _selectPlace(selected);
+        }
+      }
+    } catch (_) {
+      if (mounted) _toast('Carian tempat berdekatan gagal.');
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // Skrin V6: Amaran, Kadar Tol, Pilihan Laluan, menu navigasi
+  // ---------------------------------------------------------------------
+
+  List<IncidentAhead> _incidentsForAlerts() {
+    final route = _route;
+    if (route == null || route.coordinates.length < 2 ||
+        route.cumulative.isEmpty) return const [];
+    final total = route.geometryLength;
+    final scale = total > 0 ? route.distance / total : 1.0;
+    final pos = _myPos;
+    final along = _navigating && pos != null
+        ? snapToLine(pos, route.coordinates, route.cumulative).along
+        : 0.0;
+    final list = <IncidentAhead>[];
+    for (final inc in route.incidents) {
+      if (inc.geometryIndex < 0 ||
+          inc.geometryIndex >= route.cumulative.length) continue;
+      final d = (route.cumulative[inc.geometryIndex] - along) * scale;
+      if (d < -50) continue; // sudah dilepasi
+      list.add(IncidentAhead(inc, math.max(0.0, d)));
+    }
+    list.sort((a, b) => (a.distance ?? 0).compareTo(b.distance ?? 0));
+    return list;
+  }
+
+  Future<void> _openAlerts() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => AlertsPage(incidents: _incidentsForAlerts()),
+      ),
+    );
+    unawaited(_loadWeatherCount());
+  }
+
+  Future<void> _openTollRates() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(builder: (_) => TollRatePage(rates: _tollRates)),
+    );
+  }
+
+  Future<void> _openRouteChoices() async {
+    if (_routeOptions.isNotEmpty && !_loadingRoute && !_navigating) {
+      await _chooseRoute();
+      return;
+    }
+    _toast('Cari destinasi dahulu untuk melihat pilihan laluan.');
+    _searchFocus.requestFocus();
+  }
+
+  /// Gambaran keseluruhan laluan semasa navigasi.
+  Future<void> _overview() async {
+    final route = _route;
+    if (route == null) return;
+    setState(() => _followUser = false);
+    await _fitRoute(route);
+  }
+
+  /// Menu ≡ pada bar bawah navigasi.
+  Future<void> _openNavMenu() async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: Icon(_voiceOn ? Icons.volume_off : Icons.volume_up),
+              title: Text(_voiceOn ? 'Senyapkan suara' : 'Hidupkan suara'),
+              onTap: () => Navigator.of(ctx).pop('voice'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.local_gas_station),
+              title: const Text('Stesen minyak di laluan'),
+              onTap: () => Navigator.of(ctx).pop('fuel'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.place_rounded),
+              title: const Text('Singgah: tempat berdekatan'),
+              onTap: () => Navigator.of(ctx).pop('nearby'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.warning_amber_rounded),
+              title: const Text('Amaran jalan raya'),
+              onTap: () => Navigator.of(ctx).pop('alerts'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.settings),
+              title: const Text('Tetapan'),
+              onTap: () => Navigator.of(ctx).pop('settings'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.close, color: V6.danger),
+              title: const Text('Tamat navigasi',
+                  style: TextStyle(color: V6.danger)),
+              onTap: () => Navigator.of(ctx).pop('end'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case 'voice':
+        _toggleVoice();
+      case 'fuel':
+        await _findFuel();
+      case 'nearby':
+        await _findNearby();
+      case 'alerts':
+        await _openAlerts();
+      case 'settings':
+        await _openSettings();
+      case 'end':
+        await _stopNavigation();
+    }
+  }
 
   Future<void> _findFuel() async {
     final pos = _myPos;
@@ -685,52 +1171,120 @@ class _NavigationScreenState extends State<NavigationScreen> {
   Future<void> _loadRoute({bool fit = true}) async {
     final from = _myPos;
     final dest = _destination;
-    if (from == null || dest == null) return;
+    if (!mounted || from == null || dest == null) return;
     final stop = _stop;
+    final revision = ++_routeRevision;
+    final avoidTolls = _preferNoTolls;
+    final preview = !_navigating;
+    final points = [from, if (stop != null) stop.location, dest.location];
 
     setState(() => _loadingRoute = true);
     try {
-      final route = await _api.route([
-        from,
-        if (stop != null) stop.location,
-        dest.location,
-      ]);
-      if (!mounted || _destination != dest) return;
+      final options = preview
+          ? await _api.routeOptions(points)
+          : [await _api.route(points, avoidTolls: avoidTolls)];
+      if (!mounted ||
+          revision != _routeRevision ||
+          _destination != dest ||
+          _stop != stop) {
+        return;
+      }
+      final route = avoidTolls
+          ? options.firstWhere((route) => route.avoidTolls && !route.hasToll,
+              orElse: () => throw MapboxApiException(
+                  'Laluan tanpa tol tidak dijumpai. Sila pilih laluan lain.'))
+          : options.first;
       setState(() {
-        _route = route;
-        _stepIndex = route.steps.length > 1 ? 1 : 0;
-        _remainingDistance = route.distance;
-        _remainingDuration = route.duration;
-        _distToManeuver =
-            route.steps.isNotEmpty ? route.steps.first.distance : 0;
-        _offRouteCount = 0;
-        _arrived = false;
-        _announcedStep = -1;
-        _announcedIncidents.clear();
+        _routeOptions = options;
+        _tollQuotes = {
+          for (final option in options)
+              if (option.hasToll && option.tollPlazas.isNotEmpty)
+                option: _tollRates.estimate(option),
+        };
+        _setRoute(route);
       });
-      await _drawRoute(route);
-      if (fit) await _fitRoute(route);
-      if (_navigating) _updateProgress();
-      // Tunjuk stesen minyak di sepanjang laluan (sekali setiap laluan baharu,
-      // bukan setiap kali kira semula — jimat kuota API).
-      if (fit) _loadFuelAlongRoute(route);
+      await _showRoute(route, fit: fit);
     } on MapboxApiException catch (e) {
-      _toast(e.message);
+      if (mounted && revision == _routeRevision) _toast(e.message);
     } catch (_) {
-      _toast('Gagal mendapatkan laluan.');
+      if (mounted && revision == _routeRevision) {
+        _toast('Gagal mendapatkan laluan.');
+      }
     } finally {
-      if (mounted) setState(() => _loadingRoute = false);
+      if (mounted && revision == _routeRevision) {
+        setState(() => _loadingRoute = false);
+      }
+    }
+    if (mounted &&
+        revision == _routeRevision &&
+        _showOptionsOnRoute &&
+        _routeOptions.isNotEmpty) {
+      _showOptionsOnRoute = false;
+      await _chooseRoute();
     }
   }
 
+  void _setRoute(NavRoute route) {
+    _route = route;
+    _preferNoTolls = route.avoidTolls && !route.hasToll;
+    _stepIndex = route.steps.length > 1 ? 1 : 0;
+    _remainingDistance = route.distance;
+    _remainingDuration = route.duration;
+    _distToManeuver = route.steps.isNotEmpty ? route.steps.first.distance : 0;
+    _offRouteCount = 0;
+    _overspeedSamples = 0;
+    _arrived = false;
+    _announcedStep = -1;
+    _incidentAhead = null;
+    _announcedIncidents.clear();
+    _fuelResults = [];
+  }
+
+  Future<void> _showRoute(NavRoute route, {required bool fit}) async {
+    await _refreshRouteDrawing();
+    if (!mounted || _route != route) return;
+    if (fit) await _fitRoute(route);
+    if (!mounted || _route != route) return;
+    if (_navigating) _updateProgress();
+    await _drawFuelMarkers();
+    if (fit && mounted && _route == route) _loadFuelAlongRoute(route);
+  }
+
+  Future<void> _chooseRoute() async {
+    final options = _routeOptions;
+    final chosen = await showModalBottomSheet<NavRoute>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      isDismissible: false,
+      enableDrag: false,
+      builder: (context) => RouteOptionsSheet(
+        options: options,
+        selected: _route,
+        quotes: _tollQuotes,
+      ),
+    );
+    if (!mounted || _routeOptions != options || _loadingRoute || _navigating) {
+      return;
+    }
+    if (chosen == null) {
+      await _cancelRoute();
+      return;
+    }
+    if (_route == chosen) return;
+    setState(() => _setRoute(chosen));
+    await _showRoute(chosen, fit: true);
+  }
+
   void _startNavigation() {
-    if (_route == null || _myPos == null) return;
+    if (_route == null || _myPos == null || _loadingRoute) return;
     setState(() {
       _navigating = true;
       _followUser = true;
       _arrived = false;
       _announcedStep = -1;
     });
+    unawaited(_refreshRouteDrawing());
     _speechPrefix = 'Memulakan navigasi.';
     _updateProgress();
     if (_speechPrefix != null) _say('');
@@ -745,26 +1299,32 @@ class _NavigationScreenState extends State<NavigationScreen> {
       _incidentAhead = null;
     });
     final route = _route;
-    if (route != null) await _fitRoute(route);
+    await _refreshRouteDrawing();
+    if (mounted && route != null && _route == route) await _fitRoute(route);
   }
 
   Future<void> _cancelRoute() async {
+    _searchFocus.unfocus();
     _voice.stop();
     setState(() {
       _navigating = false;
       _arrived = false;
       _route = null;
+      _preferNoTolls = false;
+      _routeOptions = [];
+      _tollQuotes = {};
+      _loadingRoute = false;
+      _routeRevision++;
       _destination = null;
+      _showOptionsOnRoute = false;
+      _showMap = false;
       _stop = null;
       _incidentAhead = null;
       _fuelResults = [];
       _searchCtrl.clear();
-      _results = [];
-      _searchMessage = null;
+      _invalidateSearch();
     });
-    try {
-      await _lineManager?.deleteAll();
-    } catch (_) {}
+    await _refreshRouteDrawing();
     await _drawMarkers();
     await _drawFuelMarkers();
     final pos = _myPos;
@@ -842,6 +1402,21 @@ class _NavigationScreenState extends State<NavigationScreen> {
 
     // Arahan suara untuk belokan.
     final spoke = _announceManeuver(route, idx);
+    final speedLimit = _limitKmh;
+    final reliableSpeed = _accuracy <= 30 && snap.offRoute <= 30;
+    if (reliableSpeed && speedLimit != null && speedLimit > 0 &&
+        _speedKmh.isFinite && _speedKmh > speedLimit + 3) {
+      _overspeedSamples++;
+    } else {
+      _overspeedSamples = 0;
+    }
+    final now = DateTime.now();
+    final speedWarning = !spoke && _overspeedSamples >= 3 &&
+        now.difference(_lastSpeedWarning) >= const Duration(seconds: 45);
+    if (speedWarning) {
+      _lastSpeedWarning = now;
+      _say('Anda melebihi had laju. Sila perlahankan kenderaan.');
+    }
 
     // Insiden di hadapan.
     RouteIncident? nearest;
@@ -855,7 +1430,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
     }
     _incidentAhead = nearest;
     _incidentDist = nearest == null ? 0.0 : math.max(0.0, nearestDist);
-    if (!spoke &&
+    if (!spoke && !speedWarning &&
         nearest != null &&
         nearestDist < 1200 &&
         _announcedIncidents.add(nearest.geometryIndex)) {
@@ -873,7 +1448,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
       _lastReroute = DateTime.now();
       _offRouteCount = 0;
       _say('Mengira semula laluan.');
-      _loadRoute(fit: false);
+      unawaited(_loadRoute(fit: false));
     }
   }
 
@@ -947,13 +1522,46 @@ class _NavigationScreenState extends State<NavigationScreen> {
     _landscape = size.width > size.height;
     _panelWidth = _landscape ? math.min(320.0, size.width * 0.34) : 0.0;
 
-    return Scaffold(
-      resizeToAvoidBottomInset: false,
-      body: Stack(
-        children: [
-          Positioned.fill(child: _mapView),
-          if (_landscape) ..._buildLandscape() else ..._buildPortrait(),
-        ],
+    final canReturnToSearch = _destination != null ||
+        _searchCtrl.text.isNotEmpty ||
+        _fuelResults.isNotEmpty;
+    final keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
+    return PopScope<void>(
+      canPop: !canReturnToSearch,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop || !canReturnToSearch) return;
+        // Semasa memandu, Back hanya menamatkan navigasi dan kembali ke
+        // ringkasan laluan — laluan & destinasi tidak hilang.
+        if (_navigating) {
+          unawaited(_stopNavigation());
+          _toast('Navigasi dihentikan. Tekan Mula untuk sambung.');
+        } else {
+          unawaited(_cancelRoute());
+        }
+      },
+      child: Scaffold(
+        resizeToAvoidBottomInset: false,
+        body: Stack(
+          children: [
+            Positioned.fill(child: _mapView),
+            if (_homeMode) const Positioned.fill(child: HomeBackground()),
+            if (_landscape) ..._buildLandscape() else ..._buildPortrait(),
+            if (keyboardVisible)
+              Positioned(
+                bottom: MediaQuery.viewInsetsOf(context).bottom + 10,
+                right: 14,
+                child: SafeArea(
+                  top: false,
+                  child: FloatingActionButton.small(
+                    heroTag: 'dismiss_keyboard_v6',
+                    tooltip: 'Tutup papan kekunci',
+                    onPressed: () => _searchFocus.unfocus(),
+                    child: const Icon(Icons.keyboard_hide_rounded),
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -968,7 +1576,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
         }
       },
       child: mb.MapWidget(
-        styleUri: _initialStyle,
+        styleUri: kMapStyle,
         viewport: mb.CameraViewportState(
           center: _pt(const LatLng(kDefaultLat, kDefaultLng)),
           zoom: 12,
@@ -985,14 +1593,25 @@ class _NavigationScreenState extends State<NavigationScreen> {
         top: 0,
         left: 0,
         right: 0,
+        bottom: _navigating || MediaQuery.viewInsetsOf(context).bottom == 0
+            ? null
+            : MediaQuery.viewInsetsOf(context).bottom,
         child: SafeArea(
+          bottom: false,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-            child: _buildTopContent(),
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: SingleChildScrollView(
+                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                child: _buildTopContent(),
+              ),
+            ),
           ),
         ),
       ),
-      Positioned(
+      if (MediaQuery.viewInsetsOf(context).bottom == 0)
+        Positioned(
         left: 12,
         right: 12,
         bottom: 12,
@@ -1021,17 +1640,27 @@ class _NavigationScreenState extends State<NavigationScreen> {
         top: 0,
         left: 0,
         width: _panelWidth,
+        bottom: MediaQuery.viewInsetsOf(context).bottom > 0
+            ? MediaQuery.viewInsetsOf(context).bottom
+            : null,
         child: SafeArea(
           right: false,
           bottom: false,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(8, 6, 0, 0),
-            child: _buildTopContent(),
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: SingleChildScrollView(
+                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                child: _buildTopContent(),
+              ),
+            ),
           ),
         ),
       ),
       // Ringkasan perjalanan: kecil di bawah kiri.
-      Positioned(
+      if (MediaQuery.viewInsetsOf(context).bottom == 0)
+        Positioned(
         bottom: 0,
         left: 0,
         width: _panelWidth,
@@ -1044,7 +1673,8 @@ class _NavigationScreenState extends State<NavigationScreen> {
           ),
         ),
       ),
-      Positioned(
+      if (MediaQuery.viewInsetsOf(context).bottom == 0)
+        Positioned(
         right: 12,
         bottom: 12,
         left: _panelWidth + 12,
@@ -1063,31 +1693,44 @@ class _NavigationScreenState extends State<NavigationScreen> {
               300) {
         next = route.steps[_stepIndex + 1];
       }
-      final incident = _incidentAhead;
-      return Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          InstructionCard(
-            step: step,
-            distance: _distToManeuver,
-            next: next,
-            compact: _landscape,
-          ),
-          if (incident != null) ...[
-            const SizedBox(height: 8),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: IncidentPill(
-                incident: incident,
-                distanceAhead: _incidentDist,
-              ),
-            ),
-          ],
-        ],
+      return ManeuverBanner(
+        step: step,
+        distance: _distToManeuver,
+        next: next,
+        compact: _landscape,
       );
     }
     return _buildSearch();
+  }
+
+  /// Kotak amaran (merah/oren) bagi insiden di hadapan semasa navigasi.
+  Widget? _buildAlertBanner() {
+    final incident = _incidentAhead;
+    if (!_navigating ||
+        incident == null ||
+        _dismissedIncident == incident.geometryIndex) {
+      return null;
+    }
+    final (icon, _, title) = incidentStyle(incident.type);
+    final severe = incident.closed ||
+        const {'accident', 'road_closure', 'flood', 'roadblock'}
+            .contains(incident.type);
+    final where = '${formatDistance(_incidentDist)} di hadapan.';
+    final message = switch (incident.type) {
+      'flood_risk' || 'flood' =>
+        '$where Berhati-hati ketika melalui laluan ini.',
+      _ => incident.description.isNotEmpty
+          ? '$where ${incident.description}'
+          : '$where Berhati-hati.',
+    };
+    return AlertBanner(
+      icon: icon,
+      title: title,
+      message: message,
+      severe: severe,
+      onClose: () =>
+          setState(() => _dismissedIncident = incident.geometryIndex),
+    );
   }
 
   Widget _buildBottomContent() {
@@ -1095,7 +1738,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
       return PanelCard(
         child: Row(
           children: [
-            const Icon(Icons.flag, color: kNavGreen, size: 36),
+            const Icon(Icons.location_on, color: Color(0xFFD62036), size: 36),
             const SizedBox(width: 12),
             Expanded(
               child: Text(
@@ -1129,20 +1772,30 @@ class _NavigationScreenState extends State<NavigationScreen> {
     }
 
     if (_navigating) {
-      return TripBar(
-        remainingDuration: _remainingDuration,
-        remainingDistance: _remainingDistance,
-        trafficDelay: route.trafficDelay,
-        voiceOn: _voiceOn,
-        onToggleVoice: _toggleVoice,
-        onFuel: _findFuel,
-        onEnd: _stopNavigation,
-        compact: _landscape,
+      final alert = _buildAlertBanner();
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (alert != null) ...[alert, const SizedBox(height: 8)],
+          TripBar(
+            remainingDuration: _remainingDuration,
+            remainingDistance: _remainingDistance,
+            trafficDelay: route.trafficDelay,
+            onMenu: _openNavMenu,
+            onOverview: _overview,
+            compact: _landscape,
+          ),
+        ],
       );
     }
 
     return RoutePreviewCard(
       route: route,
+      tollQuote: _tollQuotes[route],
+      onChooseRoute: _routeOptions.isNotEmpty && !_loadingRoute
+          ? _chooseRoute
+          : null,
       destinationName: _destination?.name ?? 'Destinasi',
       stopName: _stop?.name,
       onRemoveStop: _stop == null ? null : _removeStop,
@@ -1155,51 +1808,252 @@ class _NavigationScreenState extends State<NavigationScreen> {
     );
   }
 
-  /// Laju (kiri) dan butang peta (kanan).
+  /// Nama jalan semasa (jalan yang sedang dilalui).
+  String get _currentRoadName {
+    final route = _route;
+    if (!_navigating || route == null || _stepIndex <= 0) return '';
+    return route.steps[_stepIndex - 1].name.trim();
+  }
+
+  /// Laman utama penuh (latar konsep, bukan peta).
+  bool get _homeMode =>
+      !_navigating &&
+      !_arrived &&
+      _route == null &&
+      _destination == null &&
+      !_loadingRoute &&
+      !_showMap;
+
+  /// Buka carian yang sama di Google Maps (pautan luar).
+  Future<void> _openInGoogleMaps(String query) async {
+    final uri = Uri.https('www.google.com', '/maps/search/', {
+      'api': '1',
+      'query': query,
+    });
+    try {
+      final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!ok) _toast('Tidak dapat membuka Google Maps.');
+    } catch (_) {
+      _toast('Tidak dapat membuka Google Maps.');
+    }
+  }
+
+  /// Butang bawah laman utama: tukar ke paparan peta.
+  Widget _buildHomeBottom() {
+    return Center(
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            colors: [Color(0xFF19D9EB), Color(0xFF3B91F5)],
+            begin: Alignment.centerLeft,
+            end: Alignment.centerRight,
+          ),
+          borderRadius: BorderRadius.circular(24),
+          boxShadow: const [
+            BoxShadow(color: Color(0x6618BCF0),
+                blurRadius: 18, offset: Offset(0, 6)),
+          ],
+        ),
+        child: FilledButton.icon(
+          style: FilledButton.styleFrom(
+            backgroundColor: Colors.transparent,
+            shadowColor: Colors.transparent,
+            foregroundColor: const Color(0xFF061D35),
+            padding: const EdgeInsets.symmetric(
+                horizontal: 28, vertical: 15),
+            shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(24)),
+          ),
+          onPressed: () {
+            _searchFocus.unfocus();
+            setState(() => _showMap = true);
+            final pos = _myPos;
+            if (pos != null) _flyTo(pos, zoom: 15);
+          },
+          icon: const Icon(Icons.explore_rounded, size: 23),
+          label: const Text('Terokai peta',
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+        ),
+      ),
+    );
+  }
+
+  /// Laju (kiri), nama jalan (tengah) dan butang peta (kanan).
   Widget _buildMapControls() {
+    if (_homeMode) return _buildHomeBottom();
     final recenter = _navigating && !_followUser;
+    final road = _currentRoadName;
+    final buttons = <Widget>[
+      if (_navigating) ...[
+        MapRoundButton(
+          tooltip: _voiceOn ? 'Senyapkan suara' : 'Hidupkan suara',
+          icon: _voiceOn ? Icons.volume_up_rounded : Icons.volume_off_rounded,
+          onPressed: _toggleVoice,
+        ),
+        MapRoundButton(
+          tooltip: recenter ? 'Pusat semula' : 'Ikut kenderaan',
+          icon: Icons.navigation_rounded,
+          active: recenter,
+          onPressed: _onLocatePressed,
+        ),
+        Material(
+          elevation: 4,
+          shape: const CircleBorder(),
+          color: Theme.of(context).colorScheme.surface,
+          child: PopupMenuButton<NavigationView>(
+            tooltip: 'Tukar paparan navigasi',
+            initialValue: _navigationView,
+            onSelected: _setNavigationView,
+            icon: Icon(_navigationView == NavigationView.closer
+                ? Icons.zoom_in
+                : Icons.layers_rounded),
+            itemBuilder: (_) => [
+              for (final view in NavigationView.values)
+                CheckedPopupMenuItem(
+                  value: view,
+                  checked: _navigationView == view,
+                  child: Text(view.label),
+                ),
+            ],
+          ),
+        ),
+      ] else ...[
+        if (_showMap && _route == null && _destination == null)
+          MapRoundButton(
+            tooltip: 'Laman utama',
+            icon: Icons.home_rounded,
+            onPressed: () => setState(() => _showMap = false),
+          ),
+        MapRoundButton(
+          tooltip: 'Tetapan peta',
+          icon: switch (_themePref) {
+            ThemePref.auto => Icons.brightness_auto,
+            ThemePref.day => Icons.light_mode,
+            ThemePref.night => Icons.dark_mode,
+          },
+          onPressed: _openSettings,
+        ),
+        MapRoundButton(
+          tooltip: 'Lokasi saya',
+          icon: Icons.my_location,
+          onPressed: _onLocatePressed,
+        ),
+      ],
+    ];
     return Row(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
         if (_navigating)
           SpeedBadge(speedKmh: _speedKmh, limitKmh: _limitKmh),
-        const Spacer(),
+        Expanded(
+          child: road.isEmpty
+              ? const SizedBox.shrink()
+              : Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Center(child: RoadNamePill(name: road)),
+                ),
+        ),
         Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            if (_navigating && _landscape) ...[
-              MapRoundButton(
-                tooltip: _voiceOn ? 'Senyapkan suara' : 'Hidupkan suara',
-                icon: _voiceOn ? Icons.volume_up : Icons.volume_off,
-                onPressed: _toggleVoice,
-              ),
-              const SizedBox(height: 10),
-              MapRoundButton(
-                tooltip: 'Stesen minyak di laluan',
-                icon: Icons.local_gas_station,
-                onPressed: _findFuel,
-              ),
-              const SizedBox(height: 10),
+            for (var i = 0; i < buttons.length; i++) ...[
+              if (i > 0) const SizedBox(height: 10),
+              buttons[i],
             ],
-            MapRoundButton(
-              tooltip: 'Tema siang/malam',
-              icon: switch (_themePref) {
-                ThemePref.auto => Icons.brightness_auto,
-                ThemePref.day => Icons.light_mode,
-                ThemePref.night => Icons.dark_mode,
-              },
-              onPressed: _cycleTheme,
-            ),
-            const SizedBox(height: 10),
-            MapRoundButton(
-              tooltip: recenter ? 'Pusat semula' : 'Lokasi saya',
-              icon: recenter ? Icons.navigation : Icons.my_location,
-              active: recenter,
-              onPressed: _onLocatePressed,
-            ),
           ],
         ),
       ],
+    );
+  }
+
+  void _setNavigationView(NavigationView view) {
+    setState(() {
+      _navigationView = view;
+      if (_navigating) _followUser = true;
+    });
+    if (_navigating) unawaited(_followCamera());
+  }
+
+  /// Tetapan peta dan pandangan semasa navigasi.
+  Future<void> _openSettings() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Tetapan', style: Theme.of(ctx).textTheme.titleLarge),
+                const SizedBox(height: 12),
+                const Text('Tema peta'),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final t in ThemePref.values)
+                      ChoiceChip(
+                        label: Text(switch (t) {
+                          ThemePref.auto => 'Auto',
+                          ThemePref.day => 'Siang',
+                          ThemePref.night => 'Malam',
+                        }),
+                        selected: _themePref == t,
+                        onSelected: (_) {
+                          setState(() => _themePref = t);
+                          setSheet(() {});
+                          _applyTheme(force: true);
+                        },
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                const Text('Paparan navigasi'),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    for (final view in NavigationView.values)
+                      ChoiceChip(
+                        label: Text(view.label),
+                        selected: _navigationView == view,
+                        onSelected: (_) {
+                          _setNavigationView(view);
+                          setSheet(() {});
+                        },
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Suara arahan'),
+                  value: _voiceOn,
+                  onChanged: (_) {
+                    _toggleVoice();
+                    setSheet(() {});
+                  },
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Bangunan 3D'),
+                  value: _show3d,
+                  onChanged: (v) {
+                    setState(() => _show3d = v);
+                    setSheet(() {});
+                    _applyMapLook();
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -1221,17 +2075,58 @@ class _NavigationScreenState extends State<NavigationScreen> {
     }
   }
 
+  /// Jubin besar laman utama.
+  V6Tile _tile(IconData icon, String label, Color color, VoidCallback onTap,
+          {int? badge}) =>
+      V6Tile(
+        icon: icon,
+        label: label,
+        color: color,
+        onTap: onTap,
+        badge: badge,
+        compact: _landscape,
+      );
+
+  List<V6Tile> _topTiles() => [
+        _tile(Icons.home_rounded, 'Rumah', const Color(0xFF1D5FD0),
+            () => _openSavedPlaceKind(SavedKind.home)),
+        _tile(Icons.work_rounded, 'Pejabat', const Color(0xFF0C7FA6),
+            () => _openSavedPlaceKind(SavedKind.work)),
+        _tile(Icons.star_rounded, 'Favourite', const Color(0xFFB7791F),
+            () => _openSavedPlaces()),
+        _tile(Icons.place_rounded, 'Berdekatan', const Color(0xFF6B3FC4),
+            _findNearby),
+      ];
+
+  List<V6Tile> _bottomTiles() => [
+        _tile(Icons.add_road, 'Pilihan Laluan', const Color(0xFF1E7A45),
+            _openRouteChoices),
+        _tile(Icons.toll_rounded, 'Kadar Tol Malaysia',
+            const Color(0xFF1B4F8F), _openTollRates),
+        _tile(Icons.warning_amber_rounded, 'Amaran Jalan Raya',
+            const Color(0xFF7A2E5C), _openAlerts,
+            badge: _weatherCount),
+        _tile(Icons.settings_rounded, 'Tetapan', const Color(0xFF243B63),
+            _openSettings),
+      ];
+
   Widget _buildSearch() {
     final scheme = Theme.of(context).colorScheme;
-    final showFuelChip = _searchCtrl.text.isEmpty && _route == null;
+    final showShortcuts = _searchCtrl.text.isEmpty && _homeMode;
+    final compactSearch = _landscape;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Material(
-          elevation: 6,
-          color: scheme.surface,
-          borderRadius: BorderRadius.circular(28),
+        if (showShortcuts) ...[
+          HomeHeader(compact: compactSearch),
+          SizedBox(height: compactSearch ? 6 : 10),
+          HomeTileRow(tiles: _topTiles(), compact: compactSearch),
+          SizedBox(height: compactSearch ? 6 : 10),
+        ],
+        PanelCard(
+          key: _searchBoxKey,
+          padding: EdgeInsets.zero,
           child: TextField(
             controller: _searchCtrl,
             focusNode: _searchFocus,
@@ -1242,9 +2137,24 @@ class _NavigationScreenState extends State<NavigationScreen> {
             },
             style: TextStyle(color: scheme.onSurface, fontSize: 16),
             decoration: InputDecoration(
-              hintText: 'Cari destinasi (cth: KLCC, Mid Valley)',
-              hintStyle: TextStyle(color: scheme.onSurfaceVariant),
-              prefixIcon: Icon(Icons.search, color: scheme.primary),
+              hintText: 'Cari destinasi, contoh: Masjid Putrajaya',
+              hintStyle: TextStyle(
+                color: scheme.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
+              ),
+              prefixIcon: Padding(
+                padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: scheme.primaryContainer,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: SizedBox.square(
+                    dimension: 36,
+                    child: Icon(Icons.search, color: scheme.onPrimaryContainer),
+                  ),
+                ),
+              ),
               suffixIcon: _searching
                   ? const Padding(
                       padding: EdgeInsets.all(14),
@@ -1257,6 +2167,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
                   : (_searchCtrl.text.isNotEmpty
                       ? IconButton(
                           icon: const Icon(Icons.close),
+                          tooltip: 'Kosongkan carian',
                           onPressed: _cancelRoute,
                         )
                       : null),
@@ -1265,18 +2176,21 @@ class _NavigationScreenState extends State<NavigationScreen> {
             ),
           ),
         ),
-        if (showFuelChip)
+        if (showShortcuts)
           Padding(
-            padding: const EdgeInsets.only(top: 8),
+            padding: EdgeInsets.only(top: compactSearch ? 6 : 10),
+            child: HomeTileRow(tiles: _bottomTiles(), compact: compactSearch),
+          ),
+        if ((_results.isNotEmpty || _searchMessage != null) &&
+            _searchCtrl.text.trim().length >= 3)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
             child: Align(
-              alignment: Alignment.centerLeft,
+              alignment: Alignment.centerRight,
               child: ActionChip(
-                elevation: 3,
-                backgroundColor: scheme.surface,
-                avatar: const Icon(Icons.local_gas_station,
-                    color: Color(0xFFF57C00)),
-                label: const Text('Stesen minyak berdekatan'),
-                onPressed: _findFuel,
+                avatar: const Icon(Icons.travel_explore, size: 18),
+                label: const Text('Tidak jumpa? Cari di Google Maps'),
+                onPressed: () => _openInGoogleMaps(_searchCtrl.text.trim()),
               ),
             ),
           ),
@@ -1314,9 +2228,10 @@ class _NavigationScreenState extends State<NavigationScreen> {
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                             ),
-                            trailing: pos == null
-                                ? null
-                                : Text(
+                            trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                              IconButton(icon: const Icon(Icons.star_border),
+                                tooltip: 'Simpan lokasi', onPressed: () => _savePlace(r)),
+                              if (pos != null) Text(
                                     formatDistance(
                                         distanceBetween(pos, r.location)),
                                     style: TextStyle(
@@ -1324,6 +2239,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
                                       fontSize: 12,
                                     ),
                                   ),
+                            ]),
                             onTap: () => _selectPlace(r),
                           );
                         },

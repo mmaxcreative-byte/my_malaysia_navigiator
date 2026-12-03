@@ -16,9 +16,15 @@ class MapboxApiException implements Exception {
 
 /// Panggilan ke API Mapbox: carian tempat, stesen minyak dan laluan.
 class MapboxApi {
-  MapboxApi(this.token);
+  MapboxApi(this.token, {this.googlePlacesKey = ''});
 
   final String token;
+
+  /// Kunci Google Places API (kosong = tidak digunakan).
+  final String googlePlacesKey;
+
+  /// Kawasan Malaysia untuk carian OpenStreetMap (minLon,minLat,maxLon,maxLat).
+  static const String _malaysiaBbox = '99.6,0.8,119.3,7.4';
 
   static const String _host = 'api.mapbox.com';
 
@@ -39,44 +45,97 @@ class MapboxApi {
   /// 3. Susun ikut berapa banyak perkataan yang sepadan, kemudian jarak.
   Future<List<PlaceResult>> search(String query, {LatLng? near}) async {
     final tokens = _tokens(query);
+    if (tokens.isEmpty) return [];
+    // Gunakan carian seluruh Malaysia sebagai sandaran jika cadangan
+    // berhampiran gagal atau tidak mempunyai padanan yang cukup.
+    // Tiga sumber serentak: Google Places (jika ada kunci), Mapbox dan
+    // OpenStreetMap. Sumber yang gagal diabaikan.
+    final useGoogle = googlePlacesKey.isNotEmpty;
     final batches = await Future.wait([
-      _forward(query, near: near),
+      if (useGoogle)
+        _google(query, near: near).catchError((Object _) => <PlaceResult>[]),
+      _forward(query, near: near).catchError((Object _) => <PlaceResult>[]),
       if (near != null)
         _forward(query).catchError((Object _) => <PlaceResult>[]),
+      _photon(query, near: near).catchError((Object _) => <PlaceResult>[]),
     ]);
+    // Hasil kosong masih boleh diselamatkan oleh carian kawasan di bawah.
     final scores = <PlaceResult, double>{};
-    void addAll(Iterable<PlaceResult> list, {double minScore = 0}) {
+    void addAll(Iterable<PlaceResult> list,
+        {double minScore = 0, double bonus = 0}) {
       for (final p in list) {
-        if (scores.keys.any((q) => _samePlace(p, q))) continue;
         final sc = _score(p, tokens);
-        scores[p] = sc < minScore ? minScore : sc;
+        final base = sc < minScore ? minScore : sc;
+        // Bonus kecil (contoh hasil Google) hanya untuk memecah seri.
+        final score = base > 0 ? base + bonus : base;
+        final duplicates = scores.keys.where((q) => _samePlace(p, q));
+        if (duplicates.isNotEmpty) {
+          final existing = duplicates.first;
+          if (score > scores[existing]!) scores[existing] = score;
+          continue;
+        }
+        scores[p] = score;
       }
     }
 
-    for (final b in batches) {
-      addAll(b);
+    for (var i = 0; i < batches.length; i++) {
+      addAll(batches[i], bonus: useGoogle && i == 0 ? 0.5 : 0);
     }
 
-    final fullMatch = scores.values.any((sc) => sc >= tokens.length);
+    // Padanan penuh dalam alamat sahaja tidak cukup untuk carian premis:
+    // "Bank Islam Banting" mesti memadankan nama bank, bukan hanya alamat.
+    final fullMatch = scores.keys.any((p) {
+      final words = {..._tokens(p.name), ..._tokens(p.address)};
+      return tokens.every(words.contains) &&
+          (tokens.length < 2 ||
+              _tokens(p.name).any(tokens.contains));
+    });
     if (tokens.length >= 2 && !fullMatch) {
-      for (final split in const [1, 2]) {
+      for (final split in const [1, 2, 3]) {
         if (tokens.length <= split) break;
         final where = tokens.sublist(tokens.length - split).join(' ');
         final what = tokens.sublist(0, tokens.length - split).join(' ');
         final area = await _locality(where);
         if (area == null) continue;
-        final nearArea = await _forward(what, near: area.location)
-            .catchError((Object _) => <PlaceResult>[]);
-        final within = nearArea
-            .where((p) => distanceBetween(p.location, area.location) < 25000)
+        // Nama premis mungkin tidak tersenarai di Mapbox tetapi ada
+        // dalam OpenStreetMap. Cuba kedua-dua sumber di pusat kawasan.
+        final areaBatches = await Future.wait([
+          _forward(what, near: area.location)
+              .catchError((Object _) => <PlaceResult>[]),
+          _photon(what, near: area.location)
+              .catchError((Object _) => <PlaceResult>[]),
+        ]);
+        final within = areaBatches.expand((batch) => batch)
+            .where((p) => distanceBetween(p.location, area.location) < 25000 &&
+                _tokens(what).every((word) =>
+                    _tokens(p.name).contains(word)))
             .toList();
         if (within.isEmpty) continue;
         // Hasil di kawasan itu dianggap sepadan dengan nama tempat.
-        addAll(within, minScore: tokens.length - 0.5);
+        addAll(within, minScore: _areaScore(tokens));
         break;
       }
     }
 
+    // Senarai rasmi Bank Islam mengesahkan cawangan Putra Heights,
+    // namun penyedia peta mungkin hanya mengindeks alamat premis.
+    // Jangan cipta koordinat: terima pin hanya apabila geocoder memadankan
+    // Jalan Putra Mahkota berdasarkan alamat rasmi.
+    if (isPutraHeightsBankIslamQuery(query) &&
+        !scores.keys.any(isPutraHeightsBankIslamPlace)) {
+      final official = await _putraHeightsBankIslamAddress();
+      if (official != null) {
+        addAll([official], minScore: _areaScore(tokens) + 5);
+      }
+    }
+
+    if (scores.isEmpty) return const [];
+    // Jangan tunjuk hasil jauh dengan nama/alamat tidak berkaitan.
+    // Sekurang-kurangnya satu token penuh mesti sepadan.
+    scores.removeWhere((place, score) =>
+        score <= 0 || !_tokens('${place.name} ${place.address}')
+            .any(tokens.contains));
+    if (scores.isEmpty) return const [];
     final list = scores.keys.toList()
       ..sort((a, b) {
         final byScore = scores[b]!.compareTo(scores[a]!);
@@ -85,6 +144,201 @@ class MapboxApi {
             .compareTo(distanceBetween(near, b.location));
       });
     return list.take(10).toList();
+  }
+
+  /// Alias khusus untuk cawangan yang disahkan melalui direktori bank.
+  /// Tidak menyimpan sebarang koordinat tetap atau mengandaikan hasil peta.
+  static bool isPutraHeightsBankIslamQuery(String query) {
+    final words = _tokens(query).toSet();
+    return words.containsAll({'bank', 'islam', 'putra', 'heights'});
+  }
+
+  static bool isPutraHeightsBankIslamPlace(PlaceResult p) {
+    final name = _tokens(p.name).toSet();
+    final address = _tokens(p.address).toSet();
+    // Nama dan bandar sahaja boleh merujuk kepada POI yang salah.
+    // Keutamaan diberikan pada nama cawangan yang lengkap atau jalan rasmi.
+    return name.containsAll({'bank', 'islam'}) &&
+        (name.containsAll({'putra', 'heights'}) ||
+            address.containsAll({'putra', 'mahkota'}));
+  }
+
+  /// Lokasi anggaran berpandukan alamat rasmi. Hanya pulangkan hasil
+  /// geokod jika jalan Putra Mahkota benar-benar sepadan; lokasi perlu
+  /// disemak pengguna kerana geocoder bukan pin pintu masuk yang disahkan.
+  static PlaceResult? putraHeightsBankIslamFromGeocode(
+      Iterable<PlaceResult> candidates) {
+    for (final place in candidates) {
+      final words = _tokens('${place.name} ${place.address}').toSet();
+      if (words.containsAll({'putra', 'mahkota'})) {
+        return PlaceResult(
+          name: 'Bank Islam Putra Heights (lokasi anggaran)',
+          address: 'No. 42A, Jalan Putra Mahkota 7/7A, '
+              'Putra Point Business Centre, 47650 Putra Heights, '
+              'Subang Jaya, Selangor — semak pin sebelum memandu',
+          location: place.location,
+        );
+      }
+    }
+    return null;
+  }
+
+  Future<PlaceResult?> _putraHeightsBankIslamAddress() async {
+    const address =
+        '42A Jalan Putra Mahkota 7/7A Putra Heights Subang Jaya Selangor';
+    final results = await Future.wait([
+      _geocodeAddress(address).catchError((Object _) => <PlaceResult>[]),
+      _forward(address).catchError((Object _) => <PlaceResult>[]),
+      _photon(address).catchError((Object _) => <PlaceResult>[]),
+    ]);
+    return putraHeightsBankIslamFromGeocode(
+        results.expand((list) => list));
+  }
+
+  /// Geocoder alamat khas untuk nombor premis/jalan yang tidak muncul
+  /// dalam indeks tempat Search Box.
+  Future<List<PlaceResult>> _geocodeAddress(String address) async {
+    final json = await _getJson(Uri.https(
+      _host,
+      '/search/geocode/v6/forward',
+      {
+        'q': address,
+        'country': 'MY',
+        'types': 'address,street',
+        'limit': '5',
+        'access_token': token,
+      },
+    ));
+    return _parsePlaces(json);
+  }
+
+  /// Carian OpenStreetMap melalui Photon (percuma, tanpa kunci).
+  Future<List<PlaceResult>> _photon(String query, {LatLng? near}) async {
+    final params = <String, String>{
+      'q': query,
+      'limit': '10',
+      'bbox': _malaysiaBbox,
+    };
+    if (near != null) {
+      params['lat'] = near.lat.toStringAsFixed(5);
+      params['lon'] = near.lng.toStringAsFixed(5);
+    }
+    final json = await _getJson(Uri.https('photon.komoot.io', '/api', params));
+    return parsePhoton(json);
+  }
+
+  /// Tukar jawapan Photon (GeoJSON) kepada senarai tempat di Malaysia.
+  static List<PlaceResult> parsePhoton(Map<String, dynamic> json) {
+    final features = json['features'];
+    if (features is! List) return [];
+    final out = <PlaceResult>[];
+    for (final f in features) {
+      if (f is! Map) continue;
+      final props = f['properties'];
+      final geom = f['geometry'];
+      if (props is! Map || geom is! Map) continue;
+      final cc = props['countrycode'];
+      if (cc is String && cc.toUpperCase() != 'MY') continue;
+      final coords = geom['coordinates'];
+      if (coords is! List ||
+          coords.length < 2 ||
+          coords[0] is! num ||
+          coords[1] is! num) {
+        continue;
+      }
+      String s(Object? v) => v is String ? v.trim() : '';
+      final street = [s(props['housenumber']), s(props['street'])]
+          .where((e) => e.isNotEmpty)
+          .join(' ');
+      final name = s(props['name']).isNotEmpty ? s(props['name']) : street;
+      if (name.isEmpty) continue;
+      final address = <String>{
+        if (street.isNotEmpty && street != name) street,
+        s(props['district']),
+        s(props['city']),
+        s(props['postcode']),
+        s(props['state']),
+      }.where((e) => e.isNotEmpty).join(', ');
+      out.add(PlaceResult(
+        name: name,
+        address: address,
+        location: LatLng(
+          (coords[1] as num).toDouble(),
+          (coords[0] as num).toDouble(),
+        ),
+      ));
+    }
+    return out;
+  }
+
+  /// Carian Google Places API (New) — hanya jika kunci diberi.
+  Future<List<PlaceResult>> _google(String query, {LatLng? near}) async {
+    final body = <String, Object>{
+      'textQuery': query,
+      'regionCode': 'MY',
+      'languageCode': 'ms',
+      'pageSize': 10,
+      if (near != null)
+        'locationBias': {
+          'circle': {
+            'center': {'latitude': near.lat, 'longitude': near.lng},
+            'radius': 50000.0,
+          },
+        },
+    };
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 8);
+    try {
+      final request = await client.postUrl(
+          Uri.https('places.googleapis.com', '/v1/places:searchText'));
+      request.headers
+        ..contentType = ContentType.json
+        ..set('X-Goog-Api-Key', googlePlacesKey)
+        ..set('X-Goog-FieldMask',
+            'places.displayName,places.formattedAddress,places.location');
+      request.write(jsonEncode(body));
+      final response =
+          await request.close().timeout(const Duration(seconds: 12));
+      final text = await response
+          .transform(utf8.decoder)
+          .join()
+          .timeout(const Duration(seconds: 12));
+      if (response.statusCode != 200) return [];
+      final decoded = jsonDecode(text);
+      return decoded is Map<String, dynamic> ? parseGooglePlaces(decoded) : [];
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// Tukar jawapan Google Places (New) kepada senarai tempat.
+  static List<PlaceResult> parseGooglePlaces(Map<String, dynamic> json) {
+    final places = json['places'];
+    if (places is! List) return [];
+    final out = <PlaceResult>[];
+    for (final p in places) {
+      if (p is! Map) continue;
+      final display = p['displayName'];
+      final name = display is Map && display['text'] is String
+          ? (display['text'] as String).trim()
+          : '';
+      final loc = p['location'];
+      if (name.isEmpty ||
+          loc is! Map ||
+          loc['latitude'] is! num ||
+          loc['longitude'] is! num) {
+        continue;
+      }
+      out.add(PlaceResult(
+        name: name,
+        address: (p['formattedAddress'] ?? '').toString(),
+        location: LatLng(
+          (loc['latitude'] as num).toDouble(),
+          (loc['longitude'] as num).toDouble(),
+        ),
+      ));
+    }
+    return out;
   }
 
   Future<List<PlaceResult>> _forward(String query, {LatLng? near}) async {
@@ -118,20 +372,42 @@ class MapboxApi {
     }
   }
 
+  /// Pemarkahan carian digunakan oleh ujian tanpa panggilan API langsung.
+  static double scorePlace(PlaceResult p, String query) =>
+      _score(p, _tokens(query));
+
   static List<String> _tokens(String q) => q
       .toLowerCase()
-      .split(RegExp(r'[^a-z0-9]+'))
+      .split(RegExp(r'[^\p{L}\p{N}]+', unicode: true))
       .where((t) => t.length >= 2)
       .toList();
 
-  /// Bilangan perkataan carian yang ada dalam nama atau alamat.
+  /// Markah padanan:
+  /// 1. Utama: berapa banyak perkataan carian dijumpai (nama ATAU alamat).
+  ///    Hasil yang memadankan SEMUA perkataan sentiasa di atas — contohnya
+  ///    "bank islam tanjung malim" mesti mengatasi cawangan Tanjung Karang
+  ///    yang tiada perkataan "malim".
+  /// 2. Kedua: berapa banyak perkataan itu ada dalam nama premis.
+  /// Padanan serpihan perkataan ("bant" untuk "banting") tidak dikira.
   static double _score(PlaceResult p, List<String> tokens) {
-    final text = '${p.name} ${p.address}'.toLowerCase();
-    return tokens.where(text.contains).length.toDouble();
+    final nameTokens = _tokens(p.name).toSet();
+    final addressTokens = _tokens(p.address).toSet();
+    final wanted = tokens.toSet();
+    final covered = wanted
+        .where((t) => nameTokens.contains(t) || addressTokens.contains(t))
+        .length;
+    final inName = wanted.where(nameTokens.contains).length;
+    return covered * 10.0 + inName;
   }
 
+  /// Markah minimum bagi hasil carian kawasan (nama tempat dianggap
+  /// sepadan kerana hasil memang berada di kawasan itu).
+  static double _areaScore(List<String> tokens) =>
+      tokens.toSet().length * 10.0;
+
   static bool _samePlace(PlaceResult a, PlaceResult b) =>
-      a.name == b.name && distanceBetween(a.location, b.location) < 50;
+      a.name.trim().toLowerCase() == b.name.trim().toLowerCase() &&
+      distanceBetween(a.location, b.location) < 50;
 
   /// Cari stesen minyak. Jika [routeAhead] diberi, cari di sepanjang
   /// laluan (lencongan maksimum ~5 minit); jika tidak, cari berhampiran.
@@ -172,8 +448,39 @@ class MapboxApi {
     } on MapboxApiException {
       if (near == null) rethrow;
     }
-    // Sandaran: carian teks biasa.
-    return search('stesen minyak petrol', near: near);
+    // Sandaran: carian teks tanpa penapis nama yang ketat (nama stesen
+    // seperti "Petronas Jalan Ampang" tiada perkataan "stesen"/"minyak").
+    final at = near;
+    if (at == null) return const [];
+    return List.of(await _forward('petrol station', near: at));
+  }
+
+  /// Cari tempat berdekatan ikut kategori Mapbox (contoh "restaurant").
+  /// Jika kategori tidak disokong atau kosong, guna carian teks biasa
+  /// tanpa penapis nama ketat — "Restoran Ali" tetap muncul untuk
+  /// "kedai makan".
+  Future<List<PlaceResult>> nearbyCategory(
+    String categoryId,
+    String fallbackQuery, {
+    required LatLng near,
+  }) async {
+    try {
+      final json = await _getJson(Uri.https(
+        _host,
+        '/search/searchbox/v1/category/$categoryId',
+        {
+          'country': 'MY',
+          'limit': '15',
+          'proximity': _lngLat(near),
+          'access_token': token,
+        },
+      ));
+      final list = _parsePlaces(json);
+      if (list.isNotEmpty) return List.of(list);
+    } catch (_) {
+      // Kategori tidak disokong — cuba carian teks di bawah.
+    }
+    return List.of(await _forward(fallbackQuery, near: near));
   }
 
   List<PlaceResult> _parsePlaces(Map<String, dynamic> json) {
@@ -192,6 +499,13 @@ class MapboxApi {
       final name = (props['name'] ?? '').toString();
       final address =
           (props['full_address'] ?? props['place_formatted'] ?? '').toString();
+      if (name.trim().isEmpty && address.trim().isEmpty) continue;
+      if (coords[0] is! num || coords[1] is! num) continue;
+      final longitude = (coords[0] as num).toDouble();
+      final latitude = (coords[1] as num).toDouble();
+      if (!latitude.isFinite || !longitude.isFinite ||
+          latitude < -90 || latitude > 90 ||
+          longitude < -180 || longitude > 180) continue;
       final brandRaw = props['brand'];
       String? brand;
       if (brandRaw is List && brandRaw.isNotEmpty) {
@@ -205,8 +519,8 @@ class MapboxApi {
         address: address,
         brand: brand,
         location: LatLng(
-          (coords[1] as num).toDouble(),
-          (coords[0] as num).toDouble(),
+          latitude,
+          longitude,
         ),
       ));
     }
@@ -219,15 +533,67 @@ class MapboxApi {
 
   /// Dapatkan laluan memandu (dengan trafik semasa) melalui [points]
   /// (asal, hentian jika ada, destinasi).
-  Future<NavRoute> route(List<LatLng> points) async {
-    final path =
-        '/directions/v5/mapbox/driving-traffic/${points.map(_lngLat).join(';')}';
+  Future<NavRoute> route(List<LatLng> points, {bool avoidTolls = false}) async {
+    final routes = await _routes(points, avoidTolls: avoidTolls);
+    if (!avoidTolls) return routes.first;
+    return routes.firstWhere(
+      (route) => !route.hasToll,
+      orElse: () => throw MapboxApiException('Laluan tanpa tol tidak dijumpai.'),
+    );
+  }
+
+  Future<List<NavRoute>> routeOptions(List<LatLng> points) async {
+    final batches = await Future.wait([
+      _routes(points, alternatives: true),
+      _routes(points, alternatives: true, avoidTolls: true)
+          .catchError((Object _) => <NavRoute>[]),
+    ]);
+    final routes = batches.first;
+
+    void addOptions(List<NavRoute> options) {
+      for (final option in options) {
+        if (option.avoidTolls && option.hasToll) continue;
+        final same = routes.indexWhere((route) {
+          final a = route.coordinates;
+          final b = option.coordinates;
+          return a.length == b.length &&
+              Iterable<int>.generate(a.length).every(
+                (i) => a[i].lat == b[i].lat && a[i].lng == b[i].lng,
+              );
+        });
+        if (same < 0) {
+          routes.add(option);
+        } else if (option.avoidTolls) {
+          routes[same] = option;
+        }
+      }
+    }
+
+    addOptions(batches.last);
+    if (routes.length == 1) {
+      // Profil biasa kadangkala menemui alternatif yang tiada pada profil trafik.
+      addOptions(await _routes(points, alternatives: true, liveTraffic: false)
+          .catchError((Object _) => <NavRoute>[]));
+    }
+    routes.sort((a, b) => a.duration.compareTo(b.duration));
+    return routes;
+  }
+
+  Future<List<NavRoute>> _routes(
+    List<LatLng> points, {
+    bool alternatives = false,
+    bool avoidTolls = false,
+    bool liveTraffic = true,
+  }) async {
+    final profile = liveTraffic ? 'driving-traffic' : 'driving';
+    final path = '/directions/v5/mapbox/$profile/${points.map(_lngLat).join(';')}';
     final json = await _getJson(Uri.https(_host, path, {
-      'alternatives': 'false',
+      'alternatives': alternatives.toString(),
+      if (avoidTolls) 'exclude': 'toll',
       'geometries': 'geojson',
       'overview': 'full',
       'steps': 'true',
-      'annotations': 'congestion,maxspeed',
+      'annotations': liveTraffic ? 'congestion,maxspeed' : 'maxspeed',
       'access_token': token,
     }));
 
@@ -237,7 +603,21 @@ class MapboxApi {
         (json['message'] ?? 'Laluan tidak dijumpai.').toString(),
       );
     }
-    final r = routes.first as Map;
+    final result = routes
+        .whereType<Map>()
+        .map((route) => parseRoute(route, avoidTolls: avoidTolls))
+        .where((route) => route.coordinates.length > 1 &&
+            (!avoidTolls || !route.hasToll))
+        .toList();
+    if (result.isEmpty) {
+      throw MapboxApiException(avoidTolls
+          ? 'Laluan tanpa tol tidak dijumpai.'
+          : 'Laluan tidak dijumpai.');
+    }
+    return result;
+  }
+
+  static NavRoute parseRoute(Map r, {bool avoidTolls = false}) {
 
     // Garisan laluan.
     final coordinates = <LatLng>[];
@@ -257,6 +637,10 @@ class MapboxApi {
 
     final steps = <NavStep>[];
     final incidents = <RouteIncident>[];
+    final signals = <(double, double), LatLng>{};
+    var hasToll = false;
+    final tollPlazas = <String?>[];
+    LatLng? previousPlaza;
     final legs = r['legs'];
     var legStart = 0;
 
@@ -270,6 +654,43 @@ class MapboxApi {
         final legSteps = <NavStep>[];
         if (leg['steps'] is List) {
           for (final s in leg['steps'] as List) {
+            if (s is Map && s['intersections'] is List) {
+              final intersections = (s['intersections'] as List).whereType<Map>();
+              for (final intersection in intersections) {
+                final classes = intersection['classes'];
+                final collection = intersection['toll_collection'];
+                if (collection is Map ||
+                    (classes is List && classes.contains('toll'))) {
+                  hasToll = true;
+                }
+                final location = intersection['location'];
+                final point = location is List &&
+                        location.length >= 2 &&
+                        location[0] is num &&
+                        location[1] is num
+                    ? LatLng((location[1] as num).toDouble(),
+                        (location[0] as num).toDouble())
+                    : null;
+                if (collection is Map) {
+                  final name = collection['name'];
+                  final plaza = name is String && name.trim().isNotEmpty
+                      ? name.trim()
+                      : null;
+                  final duplicate = tollPlazas.isNotEmpty &&
+                      tollPlazas.last == plaza &&
+                      point != null &&
+                      previousPlaza != null &&
+                      distanceBetween(previousPlaza, point) < 300;
+                  if (!duplicate) {
+                    tollPlazas.add(plaza);
+                    previousPlaza = point;
+                  }
+                }
+                if (intersection['traffic_signal'] == true && point != null) {
+                  signals[(point.lat, point.lng)] = point;
+                }
+              }
+            }
             final step = _parseStep(s, waypoint: !isLastLeg);
             if (step != null) legSteps.add(step);
           }
@@ -335,10 +756,14 @@ class MapboxApi {
       congestion: congestion,
       maxSpeedKmh: maxSpeed,
       incidents: incidents,
+      trafficSignals: signals.values.toList(),
+      hasToll: hasToll,
+      tollPlazas: tollPlazas,
+      avoidTolls: avoidTolls,
     );
   }
 
-  NavStep? _parseStep(Object? s, {required bool waypoint}) {
+  static NavStep? _parseStep(Object? s, {required bool waypoint}) {
     if (s is! Map || s['maneuver'] is! Map) return null;
     final m = s['maneuver'] as Map;
     final loc = m['location'];
@@ -351,8 +776,11 @@ class MapboxApi {
     // Lorong di persimpangan gerakan ini.
     final lanes = <LaneInfo>[];
     final inters = s['intersections'];
-    if (inters is List && inters.isNotEmpty && inters.first is Map) {
-      final rawLanes = (inters.first as Map)['lanes'];
+    final junction = inters is List && inters.isNotEmpty && inters.first is Map
+        ? inters.first as Map
+        : null;
+    if (junction != null) {
+      final rawLanes = junction['lanes'];
       if (rawLanes is List) {
         for (final l in rawLanes) {
           if (l is! Map) continue;
@@ -360,8 +788,9 @@ class MapboxApi {
           lanes.add(LaneInfo(
             indications: ind is List
                 ? ind.map((e) => e.toString()).toList()
-                : const ['straight'],
-            valid: l['valid'] == true || l['active'] == true,
+                : const [],
+            valid: l['valid'] == true,
+            active: l['active'] == true,
             validIndication: l['valid_indication']?.toString(),
           ));
         }
@@ -381,7 +810,22 @@ class MapboxApi {
       exit: (m['exit'] as num?)?.toInt(),
       lanes: lanes,
       waypointArrival: waypoint && type == 'arrive',
+      destinations: _joinText(s['destinations']),
+      exitNumber: _firstExit(s['exits']),
+      trafficSignal: junction?['traffic_signal'] == true,
     );
+  }
+
+  static String _joinText(Object? v) {
+    if (v is String) return v.trim();
+    if (v is List) return v.map((e) => e.toString()).join(', ').trim();
+    return '';
+  }
+
+  static String? _firstExit(Object? v) {
+    final text = _joinText(v);
+    if (text.isEmpty) return null;
+    return text.split(RegExp(r'[;,]')).first.trim();
   }
 
   // -----------------------------------------------------------------------
