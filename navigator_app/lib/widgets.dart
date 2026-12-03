@@ -250,11 +250,13 @@ class RouteOptionsSheet extends StatefulWidget {
     required this.options,
     required this.selected,
     required this.quotes,
+    this.destinationName,
   });
 
   final List<NavRoute> options;
   final NavRoute? selected;
   final Map<NavRoute, Future<double?>> quotes;
+  final String? destinationName;
 
   @override
   State<RouteOptionsSheet> createState() => _RouteOptionsSheetState();
@@ -263,8 +265,22 @@ class RouteOptionsSheet extends StatefulWidget {
 class _RouteOptionsSheetState extends State<RouteOptionsSheet> {
   late NavRoute? _picked = widget.selected ??
       (widget.options.isEmpty ? null : widget.options.first);
+  int _routeFilter = 0; // 0: cadangan, 1: tanpa tol, 2: bertol
 
   static bool _free(NavRoute r) => r.avoidTolls || !r.hasToll;
+
+  bool _visible(NavRoute route) => _routeFilter == 0 ||
+      (_routeFilter == 1 ? _free(route) : !_free(route));
+
+  void _setFilter(int value) {
+    setState(() {
+      _routeFilter = value;
+      final visible = widget.options.where(_visible).toList();
+      if (!visible.contains(_picked)) {
+        _picked = visible.isEmpty ? null : visible.first;
+      }
+    });
+  }
 
   String _title(int index, NavRoute r) {
     final sameKind = widget.options.where((o) => _free(o) == _free(r)).length;
@@ -464,6 +480,64 @@ class _RouteOptionsSheetState extends State<RouteOptionsSheet> {
                     primary: true,
                     padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
                     children: [
+                      if (widget.destinationName != null) ...[
+                        Container(
+                          padding: const EdgeInsets.all(14),
+                          margin: const EdgeInsets.only(bottom: 12),
+                          decoration: BoxDecoration(
+                            color: V6.card,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: V6.border),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('Dari • Lokasi semasa',
+                                  style: TextStyle(color: V6.textDim, fontSize: 12)),
+                              const SizedBox(height: 5),
+                              Text(
+                                'Ke • ${widget.destinationName}',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: V6.text,
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 15,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          for (final (i, label) in const [
+                            'Cadangan', 'Tanpa Tol', 'Bertol'
+                          ].indexed)
+                            ChoiceChip(
+                              label: Text(label),
+                              selected: _routeFilter == i,
+                              selectedColor: V6.accent,
+                              labelStyle: TextStyle(
+                                fontWeight: FontWeight.w800,
+                                color: _routeFilter == i
+                                    ? V6.bg : V6.text,
+                              ),
+                              onSelected: (_) => _setFilter(i),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      if (!options.any(_visible))
+                        const Padding(
+                          padding: EdgeInsets.only(bottom: 18),
+                          child: Text(
+                            'Tiada pilihan laluan bagi penapis ini.',
+                            style: TextStyle(color: V6.textDim),
+                          ),
+                        ),
                       if (options.length == 1)
                         const Padding(
                           padding: EdgeInsets.only(bottom: 8),
@@ -472,7 +546,7 @@ class _RouteOptionsSheetState extends State<RouteOptionsSheet> {
                               style: TextStyle(color: V6.textDim)),
                         ),
                       for (final (index, route) in options.indexed)
-                        card(index, route),
+                        if (_visible(route)) card(index, route),
                       const SizedBox(height: 6),
                       summary,
                     ],

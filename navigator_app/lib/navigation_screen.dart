@@ -144,7 +144,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
 
   // Amaran
   int? _dismissedIncident;
-  int _weatherCount = 0;
+  int? _weatherCount; // null sehingga API cuaca mengembalikan data
 
   @override
   void initState() {
@@ -152,6 +152,9 @@ class _NavigationScreenState extends State<NavigationScreen> {
     _night = _computeNight(); // sama dengan nilai awal nightMode
     _themeTimer =
         Timer.periodic(const Duration(minutes: 1), (_) => _applyTheme());
+    _searchFocus.addListener(() {
+      if (mounted) setState(() {});
+    });
     _initVoice();
     _keepScreenOn();
     _initLocation();
@@ -1262,6 +1265,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
         options: options,
         selected: _route,
         quotes: _tollQuotes,
+        destinationName: _destination?.name,
       ),
     );
     if (!mounted || _routeOptions != options || _loadingRoute || _navigating) {
@@ -1544,7 +1548,11 @@ class _NavigationScreenState extends State<NavigationScreen> {
         body: Stack(
           children: [
             Positioned.fill(child: _mapView),
-            if (_homeMode) const Positioned.fill(child: HomeBackground()),
+            if (_homeMode && !_searchFocus.hasFocus)
+              const Positioned.fill(child: HomeBackground()),
+            if (_homeMode && _searchFocus.hasFocus)
+              const Positioned.fill(
+                  child: ColoredBox(color: Color(0xFF06152E))),
             if (_landscape) ..._buildLandscape() else ..._buildPortrait(),
             if (keyboardVisible)
               Positioned(
@@ -1593,9 +1601,11 @@ class _NavigationScreenState extends State<NavigationScreen> {
         top: 0,
         left: 0,
         right: 0,
-        bottom: _navigating || MediaQuery.viewInsetsOf(context).bottom == 0
+        bottom: _navigating
             ? null
-            : MediaQuery.viewInsetsOf(context).bottom,
+            : MediaQuery.viewInsetsOf(context).bottom > 0
+                ? MediaQuery.viewInsetsOf(context).bottom
+                : _homeMode ? 154 : null,
         child: SafeArea(
           bottom: false,
           child: Padding(
@@ -1698,6 +1708,21 @@ class _NavigationScreenState extends State<NavigationScreen> {
         distance: _distToManeuver,
         next: next,
         compact: _landscape,
+      );
+    }
+    if (_homeMode) {
+      // Panel dan hasil carian kekal gelap supaya serasi dengan skrin V7,
+      // termasuk ketika tema telefon berada dalam mod siang.
+      return Theme(
+        data: ThemeData(
+          useMaterial3: true,
+          brightness: Brightness.dark,
+          colorScheme: ColorScheme.fromSeed(
+            seedColor: V6.accent,
+            brightness: Brightness.dark,
+          ).copyWith(surface: V6.card, primary: V6.accent),
+        ),
+        child: _buildSearch(),
       );
     }
     return _buildSearch();
@@ -1840,8 +1865,11 @@ class _NavigationScreenState extends State<NavigationScreen> {
 
   /// Butang bawah laman utama: tukar ke paparan peta.
   Widget _buildHomeBottom() {
-    return Center(
-      child: DecoratedBox(
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Center(
+          child: DecoratedBox(
         decoration: BoxDecoration(
           gradient: const LinearGradient(
             colors: [Color(0xFF19D9EB), Color(0xFF3B91F5)],
@@ -1874,7 +1902,24 @@ class _NavigationScreenState extends State<NavigationScreen> {
           label: const Text('Terokai peta',
               style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
         ),
-      ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        V7BottomNav(
+          onHome: () {
+            _searchFocus.unfocus();
+            setState(() => _showMap = false);
+          },
+          onMap: () {
+            _searchFocus.unfocus();
+            setState(() => _showMap = true);
+            final pos = _myPos;
+            if (pos != null) unawaited(_flyTo(pos, zoom: 15));
+          },
+          onTrips: _openRouteChoices,
+          onSettings: _openSettings,
+        ),
+      ],
     );
   }
 
@@ -2088,44 +2133,62 @@ class _NavigationScreenState extends State<NavigationScreen> {
       );
 
   List<V6Tile> _topTiles() => [
-        _tile(Icons.home_rounded, 'Rumah', const Color(0xFF1D5FD0),
+        _tile(Icons.home_rounded, 'Rumah', const Color(0xFF124EAC),
             () => _openSavedPlaceKind(SavedKind.home)),
-        _tile(Icons.work_rounded, 'Pejabat', const Color(0xFF0C7FA6),
+        _tile(Icons.work_rounded, 'Pejabat', const Color(0xFF007D88),
             () => _openSavedPlaceKind(SavedKind.work)),
-        _tile(Icons.star_rounded, 'Favourite', const Color(0xFFB7791F),
+        _tile(Icons.star_rounded, 'Favourite', const Color(0xFF9A6A12),
             () => _openSavedPlaces()),
-        _tile(Icons.place_rounded, 'Berdekatan', const Color(0xFF6B3FC4),
-            _findNearby),
       ];
 
   List<V6Tile> _bottomTiles() => [
-        _tile(Icons.add_road, 'Pilihan Laluan', const Color(0xFF1E7A45),
-            _openRouteChoices),
-        _tile(Icons.toll_rounded, 'Kadar Tol Malaysia',
-            const Color(0xFF1B4F8F), _openTollRates),
+        _tile(Icons.place_rounded, 'Berdekatan', const Color(0xFF6636B0),
+            _findNearby),
         _tile(Icons.warning_amber_rounded, 'Amaran Jalan Raya',
-            const Color(0xFF7A2E5C), _openAlerts,
-            badge: _weatherCount),
-        _tile(Icons.settings_rounded, 'Tetapan', const Color(0xFF243B63),
-            _openSettings),
+            const Color(0xFF8D2350), _openAlerts, badge: _weatherCount),
+        _tile(Icons.settings_rounded, 'Tetapan',
+            const Color(0xFF274676), _openSettings),
       ];
 
   Widget _buildSearch() {
-    final scheme = Theme.of(context).colorScheme;
-    final showShortcuts = _searchCtrl.text.isEmpty && _homeMode;
+    final scheme = _homeMode
+        ? ColorScheme.fromSeed(
+            seedColor: V6.accent,
+            brightness: Brightness.dark,
+          ).copyWith(surface: V6.card, primary: V6.accent)
+        : Theme.of(context).colorScheme;
+    final searchingPage = _homeMode && _searchFocus.hasFocus;
+    final showShortcuts =
+        _searchCtrl.text.isEmpty && _homeMode && !searchingPage;
     final compactSearch = _landscape;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (searchingPage) ...[
+          const Padding(
+            padding: EdgeInsets.fromLTRB(8, 10, 8, 18),
+            child: Text(
+              'Carian Destinasi',
+              style: TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w900,
+                fontSize: 23,
+              ),
+            ),
+          ),
+        ],
         if (showShortcuts) ...[
           HomeHeader(compact: compactSearch),
-          SizedBox(height: compactSearch ? 6 : 10),
+          SizedBox(height: compactSearch ? 8 : 12),
           HomeTileRow(tiles: _topTiles(), compact: compactSearch),
-          SizedBox(height: compactSearch ? 6 : 10),
+          SizedBox(height: compactSearch ? 8 : 12),
+          HomeTileRow(tiles: _bottomTiles(), compact: compactSearch),
+          SizedBox(height: compactSearch ? 8 : 12),
         ],
         PanelCard(
           key: _searchBoxKey,
+          color: _homeMode ? V6.card : null,
           padding: EdgeInsets.zero,
           child: TextField(
             controller: _searchCtrl,
@@ -2137,7 +2200,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
             },
             style: TextStyle(color: scheme.onSurface, fontSize: 16),
             decoration: InputDecoration(
-              hintText: 'Cari destinasi, contoh: Masjid Putrajaya',
+              hintText: 'Cari destinasi, contoh: Bank Islam Putra Heights',
               hintStyle: TextStyle(
                 color: scheme.onSurfaceVariant,
                 fontWeight: FontWeight.w600,
@@ -2176,11 +2239,69 @@ class _NavigationScreenState extends State<NavigationScreen> {
             ),
           ),
         ),
-        if (showShortcuts)
-          Padding(
-            padding: EdgeInsets.only(top: compactSearch ? 6 : 10),
-            child: HomeTileRow(tiles: _bottomTiles(), compact: compactSearch),
+        if (searchingPage) ...[
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              for (final query in const [
+                'Bank Islam Putra Heights',
+                'Bank Islam',
+                'ATM berdekatan',
+              ])
+                ActionChip(
+                  label: Text(query),
+                  avatar: const Icon(Icons.travel_explore, size: 16),
+                  onPressed: () {
+                    _searchCtrl.text = query;
+                    _searchCtrl.selection = TextSelection.collapsed(
+                        offset: query.length);
+                    _runSearch(query);
+                  },
+                ),
+            ],
           ),
+        ],
+        if (showShortcuts && !compactSearch) ...[
+          const SizedBox(height: 10),
+          SizedBox(
+            height: 40,
+            child: Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _openRouteChoices,
+                    icon: const Icon(Icons.alt_route_rounded, size: 18),
+                    label: const Text('Pilihan Laluan',
+                        style: TextStyle(fontSize: 12)),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: V6.accent,
+                      side: const BorderSide(color: V6.border),
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _openTollRates,
+                    icon: const Icon(Icons.toll_rounded, size: 18),
+                    label: const Text('Semak Tol',
+                        style: TextStyle(fontSize: 12)),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: V6.accent,
+                      side: const BorderSide(color: V6.border),
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          V7LiveInfoPanel(weatherWarningCount: _weatherCount),
+        ],
         if ((_results.isNotEmpty || _searchMessage != null) &&
             _searchCtrl.text.trim().length >= 3)
           Padding(
@@ -2198,6 +2319,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
           Padding(
             padding: const EdgeInsets.only(top: 8),
             child: PanelCard(
+              color: _homeMode ? V6.card : null,
               padding: EdgeInsets.zero,
               child: _searchMessage != null
                   ? Padding(
@@ -2217,11 +2339,29 @@ class _NavigationScreenState extends State<NavigationScreen> {
                           final r = _results[i];
                           final pos = _myPos;
                           return ListTile(
-                            leading: Icon(Icons.place, color: scheme.primary),
+                            leading: Container(
+                              width: 42,
+                              height: 42,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF103D67),
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                    color: const Color(0xFF20BEE5)),
+                              ),
+                              child: const Icon(
+                                Icons.location_on_rounded,
+                                color: Color(0xFF4BE5EF),
+                                size: 26,
+                              ),
+                            ),
                             title: Text(
                               r.name,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 15.5,
+                              ),
                             ),
                             subtitle: Text(
                               r.address,

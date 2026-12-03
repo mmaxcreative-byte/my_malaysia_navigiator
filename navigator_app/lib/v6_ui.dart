@@ -1,14 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 
-/// Palet V6: biru malam + aksen sian (seperti reka bentuk "My Malaysia
-/// Navigator V6").
+/// Palet V7: biru malam + aksen sian premium.
 class V6 {
-  static const Color bg = Color(0xFF0A1730);
-  static const Color bgTop = Color(0xFF0E2348);
-  static const Color card = Color(0xFF13284A);
-  static const Color cardHigh = Color(0xFF1A3460);
-  static const Color border = Color(0xFF29467A);
-  static const Color accent = Color(0xFF22D3EE);
+  static const Color bg = Color(0xFF06152E);
+  static const Color bgTop = Color(0xFF0A2554);
+  static const Color card = Color(0xFF0D2B56);
+  static const Color cardHigh = Color(0xFF143D78);
+  static const Color border = Color(0xFF2472A7);
+  static const Color accent = Color(0xFF14E6F2);
   static const Color accentDark = Color(0xFF0E7490);
   static const Color text = Color(0xFFF1F6FF);
   static const Color textDim = Color(0xFFA9BBD6);
@@ -104,22 +103,31 @@ class V6Tile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final count = badge;
+    final radius = BorderRadius.circular(compact ? 12 : 18);
     return Material(
-      color: color,
-      borderRadius: BorderRadius.circular(compact ? 12 : 16),
+      color: Colors.transparent,
+      borderRadius: radius,
       child: InkWell(
-        borderRadius: BorderRadius.circular(compact ? 12 : 16),
+        borderRadius: radius,
         onTap: onTap,
         child: Container(
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(compact ? 12 : 16),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
+            borderRadius: radius,
+            border: Border.all(color: iconColor.withValues(alpha: 0.50)),
+            boxShadow: [
+              BoxShadow(
+                color: iconColor.withValues(alpha: 0.16),
+                blurRadius: compact ? 7 : 14,
+                offset: const Offset(0, 4),
+              ),
+            ],
             gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
               colors: [
-                Colors.white.withValues(alpha: 0.10),
-                Colors.black.withValues(alpha: 0.10),
+                Color.lerp(color, iconColor, 0.16)!,
+                color,
+                Color.lerp(color, Colors.black, 0.20)!,
               ],
             ),
           ),
@@ -132,7 +140,7 @@ class V6Tile extends StatelessWidget {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(icon, color: iconColor, size: compact ? 22 : 30),
+                    Icon(icon, color: iconColor, size: compact ? 25 : 34),
                     SizedBox(height: compact ? 3 : 6),
                     Text(
                       label,
@@ -322,6 +330,204 @@ class V6PrimaryButton extends StatelessWidget {
             Text(label),
           ],
         ),
+      ),
+    );
+  }
+}
+
+
+/// Bottom bar V7: actions sebenar sahaja, bukan butang hiasan.
+class V7BottomNav extends StatelessWidget {
+  const V7BottomNav({
+    super.key,
+    required this.onHome,
+    required this.onMap,
+    required this.onTrips,
+    required this.onSettings,
+    this.selectedIndex = 0,
+  });
+
+  final VoidCallback onHome;
+  final VoidCallback onMap;
+  final VoidCallback onTrips;
+  final VoidCallback onSettings;
+  final int selectedIndex;
+
+  @override
+  Widget build(BuildContext context) {
+    final items = <(IconData, String, VoidCallback)>[
+      (Icons.home_rounded, 'Utama', onHome),
+      (Icons.map_rounded, 'Peta', onMap),
+      (Icons.route_rounded, 'Perjalanan', onTrips),
+      (Icons.settings_rounded, 'Tetapan', onSettings),
+    ];
+    return Container(
+      height: 64,
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [Color(0xF7082855), Color(0xF706193D)],
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+        ),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFF1768A0)),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x6600AADD),
+            blurRadius: 12,
+            offset: Offset(0, -3),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          for (var i = 0; i < items.length; i++)
+            Expanded(
+              child: InkWell(
+                key: ValueKey('v7-tab-$i'),
+                borderRadius: BorderRadius.circular(16),
+                onTap: items[i].$3,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(items[i].$1,
+                        size: 23,
+                        color: i == selectedIndex
+                            ? V6.accent : V6.textDim),
+                    const SizedBox(height: 3),
+                    Text(
+                      items[i].$2,
+                      maxLines: 1,
+                      style: TextStyle(
+                        color: i == selectedIndex
+                            ? V6.accent : V6.textDim,
+                        fontSize: 10.5,
+                        fontWeight: i == selectedIndex
+                            ? FontWeight.w900 : FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+
+/// Status sebenar pada laman utama. Tidak memaparkan cuaca/suhu atau
+/// kelajuan trafik rekaan seperti gambar ilustrasi pemasaran.
+class V7LiveInfoPanel extends StatelessWidget {
+  const V7LiveInfoPanel({
+    super.key,
+    required this.weatherWarningCount,
+  });
+
+  /// null apabila API gagal atau belum memberi data.
+  final int? weatherWarningCount;
+
+  @override
+  Widget build(BuildContext context) {
+    final status = weatherWarningCount == null
+        ? 'Data belum tersedia'
+        : weatherWarningCount == 0
+            ? 'Tiada amaran aktif'
+            : '$weatherWarningCount amaran aktif';
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 11, 14, 13),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xF50A3964), Color(0xF5062048)],
+        ),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFF2495C4)),
+        boxShadow: const [
+          BoxShadow(color: Color(0x3300C0FF), blurRadius: 12),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Info Terkini',
+            style: TextStyle(
+              color: V6.text,
+              fontSize: 15,
+              fontWeight: FontWeight.w900,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: Row(
+                  children: [
+                    const Icon(Icons.cloud_rounded,
+                        color: Color(0xFF58DAF1), size: 26),
+                    const SizedBox(width: 7),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('Cuaca • MET Malaysia',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  color: V6.textDim,
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600)),
+                          Text(
+                            status,
+                            maxLines: 2,
+                            style: const TextStyle(
+                              color: V6.text,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Row(
+                  children: [
+                    Icon(Icons.traffic_rounded,
+                        color: Color(0xFF4CE5BA), size: 26),
+                    SizedBox(width: 7),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Trafik',
+                              style: TextStyle(
+                                color: V6.textDim,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                              )),
+                          Text('Pilih laluan untuk semak',
+                              maxLines: 2,
+                              style: TextStyle(
+                                color: V6.text,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                              )),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

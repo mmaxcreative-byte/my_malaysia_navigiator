@@ -14,7 +14,7 @@ import 'v6_ui.dart';
 // Laman utama
 // ===========================================================================
 
-/// Kepala laman utama: logo, tajuk V6 dan latar langit malam bandar.
+/// Kepala laman utama V7: logo, gradient dan siluet Kuala Lumpur.
 class HomeHeader extends StatelessWidget {
   const HomeHeader({super.key, this.compact = false});
 
@@ -25,7 +25,7 @@ class HomeHeader extends StatelessWidget {
     return ClipRRect(
       borderRadius: BorderRadius.circular(compact ? 16 : 22),
       child: SizedBox(
-        height: compact ? 78 : 150,
+        height: compact ? 84 : 176,
         child: Stack(
           fit: StackFit.expand,
           children: [
@@ -35,10 +35,10 @@ class HomeHeader extends StatelessWidget {
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
                   colors: [
-                    Color(0xFF0B1F4D),
-                    Color(0xFF1B3F86),
-                    Color(0xFF6A4C93),
-                    Color(0xFFE08E6D),
+                    Color(0xFF061B44),
+                    Color(0xFF16417D),
+                    Color(0xFF784E94),
+                    Color(0xFFFF9B68),
                   ],
                   stops: [0, 0.45, 0.8, 1],
                 ),
@@ -61,10 +61,10 @@ class HomeHeader extends StatelessWidget {
                           TextSpan(children: [
                             const TextSpan(text: 'My Malaysia\nNavigator '),
                             TextSpan(
-                              text: 'V6',
+                              text: 'V7',
                               style: TextStyle(
                                 color: const Color(0xFFFFC83D),
-                                fontSize: compact ? 18 : 30,
+                                fontSize: compact ? 18 : 29,
                               ),
                             ),
                           ]),
@@ -72,7 +72,7 @@ class HomeHeader extends StatelessWidget {
                           style: TextStyle(
                             color: Colors.white,
                             fontWeight: FontWeight.w900,
-                            fontSize: compact ? 15 : 25,
+                            fontSize: compact ? 15 : 27,
                             height: 1.05,
                             shadows: const [
                               Shadow(blurRadius: 8, color: Colors.black54),
@@ -141,7 +141,7 @@ class _Logo extends StatelessWidget {
   }
 }
 
-/// Siluet bandar ringkas (bangunan generik) di bahagian bawah kepala.
+/// Siluet Kuala Lumpur: dua menara berkembar dan menara telekomunikasi.
 class SkylinePainter extends CustomPainter {
   const SkylinePainter();
 
@@ -149,9 +149,9 @@ class SkylinePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final w = size.width;
     final h = size.height;
-    final far = Paint()..color = const Color(0xFF243A6B);
-    final near = Paint()..color = const Color(0xFF0D1A38);
-    final light = Paint()..color = const Color(0xFFFFD27A);
+    final far = Paint()..color = const Color(0xFF223D74);
+    final near = Paint()..color = const Color(0xFF081D46);
+    final light = Paint()..color = const Color(0xFFFFD688);
 
     // Barisan bangunan jauh.
     for (var i = 0; i < 14; i++) {
@@ -200,7 +200,7 @@ class SkylinePainter extends CustomPainter {
 }
 
 /// Latar penuh laman utama (bukan peta): langit malam, bintang dan
-/// lebuh raya bercahaya di bahagian bawah — seperti konsep V6.
+/// lebuh raya bercahaya di bahagian bawah — seperti konsep V7.
 class HomeBackground extends StatelessWidget {
   const HomeBackground({super.key});
 
@@ -316,7 +316,7 @@ class HomeTileRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: compact ? 58 : 86,
+      height: compact ? 65 : 94,
       child: Row(
         children: [
           for (var i = 0; i < tiles.length; i++) ...[
