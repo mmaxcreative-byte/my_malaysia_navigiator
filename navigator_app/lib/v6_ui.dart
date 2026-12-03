@@ -415,3 +415,120 @@ class V7BottomNav extends StatelessWidget {
     );
   }
 }
+
+
+/// Status sebenar pada laman utama. Tidak memaparkan cuaca/suhu atau
+/// kelajuan trafik rekaan seperti gambar ilustrasi pemasaran.
+class V7LiveInfoPanel extends StatelessWidget {
+  const V7LiveInfoPanel({
+    super.key,
+    required this.weatherWarningCount,
+  });
+
+  /// null apabila API gagal atau belum memberi data.
+  final int? weatherWarningCount;
+
+  @override
+  Widget build(BuildContext context) {
+    final status = weatherWarningCount == null
+        ? 'Data belum tersedia'
+        : weatherWarningCount == 0
+            ? 'Tiada amaran aktif'
+            : '$weatherWarningCount amaran aktif';
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 11, 14, 13),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xF50A3964), Color(0xF5062048)],
+        ),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFF2495C4)),
+        boxShadow: const [
+          BoxShadow(color: Color(0x3300C0FF), blurRadius: 12),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Info Terkini',
+            style: TextStyle(
+              color: V6.text,
+              fontSize: 15,
+              fontWeight: FontWeight.w900,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: Row(
+                  children: [
+                    const Icon(Icons.cloud_rounded,
+                        color: Color(0xFF58DAF1), size: 26),
+                    const SizedBox(width: 7),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('Cuaca • MET Malaysia',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  color: V6.textDim,
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600)),
+                          Text(
+                            status,
+                            maxLines: 2,
+                            style: const TextStyle(
+                              color: V6.text,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Row(
+                  children: [
+                    Icon(Icons.traffic_rounded,
+                        color: Color(0xFF4CE5BA), size: 26),
+                    SizedBox(width: 7),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Trafik',
+                              style: TextStyle(
+                                color: V6.textDim,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                              )),
+                          Text('Pilih laluan untuk semak',
+                              maxLines: 2,
+                              style: TextStyle(
+                                color: V6.text,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                              )),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
