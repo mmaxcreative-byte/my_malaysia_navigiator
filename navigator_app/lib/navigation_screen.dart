@@ -1849,8 +1849,11 @@ class _NavigationScreenState extends State<NavigationScreen> {
 
   /// Butang bawah laman utama: tukar ke paparan peta.
   Widget _buildHomeBottom() {
-    return Center(
-      child: DecoratedBox(
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Center(
+          child: DecoratedBox(
         decoration: BoxDecoration(
           gradient: const LinearGradient(
             colors: [Color(0xFF19D9EB), Color(0xFF3B91F5)],
@@ -1883,7 +1886,24 @@ class _NavigationScreenState extends State<NavigationScreen> {
           label: const Text('Terokai peta',
               style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
         ),
-      ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        V7BottomNav(
+          onHome: () {
+            _searchFocus.unfocus();
+            setState(() => _showMap = false);
+          },
+          onMap: () {
+            _searchFocus.unfocus();
+            setState(() => _showMap = true);
+            final pos = _myPos;
+            if (pos != null) unawaited(_flyTo(pos, zoom: 15));
+          },
+          onTrips: _openRouteChoices,
+          onSettings: _openSettings,
+        ),
+      ],
     );
   }
 
