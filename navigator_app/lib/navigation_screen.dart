@@ -144,7 +144,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
 
   // Amaran
   int? _dismissedIncident;
-  int _weatherCount = 0;
+  int? _weatherCount; // null sehingga API cuaca mengembalikan data
 
   @override
   void initState() {
@@ -2270,33 +2270,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
           HomeTileRow(tiles: _bottomTiles(), compact: compactSearch),
           if (!compactSearch) ...[
             const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.symmetric(
-                  horizontal: 14, vertical: 11),
-              decoration: BoxDecoration(
-                color: const Color(0xDD092B52),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: const Color(0xFF1889BB)),
-              ),
-              child: const Row(
-                children: [
-                  Icon(Icons.shield_outlined,
-                      color: Color(0xFF47E8E5), size: 22),
-                  SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      'Navigasi pintar Malaysia • Semak laluan, '
-                      'tol dan amaran cuaca',
-                      style: TextStyle(
-                        color: Color(0xFFE4F7FF),
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
+            V7LiveInfoPanel(weatherWarningCount: _weatherCount),
           ],
         ],
         if ((_results.isNotEmpty || _searchMessage != null) &&
