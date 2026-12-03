@@ -2245,11 +2245,29 @@ class _NavigationScreenState extends State<NavigationScreen> {
                           final r = _results[i];
                           final pos = _myPos;
                           return ListTile(
-                            leading: Icon(Icons.place, color: scheme.primary),
+                            leading: Container(
+                              width: 42,
+                              height: 42,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF103D67),
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                    color: const Color(0xFF20BEE5)),
+                              ),
+                              child: const Icon(
+                                Icons.location_on_rounded,
+                                color: Color(0xFF4BE5EF),
+                                size: 26,
+                              ),
+                            ),
                             title: Text(
                               r.name,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 15.5,
+                              ),
                             ),
                             subtitle: Text(
                               r.address,
