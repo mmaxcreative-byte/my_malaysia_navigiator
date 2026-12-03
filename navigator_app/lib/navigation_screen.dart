@@ -2139,15 +2139,11 @@ class _NavigationScreenState extends State<NavigationScreen> {
             () => _openSavedPlaceKind(SavedKind.work)),
         _tile(Icons.star_rounded, 'Favourite', const Color(0xFF9A6A12),
             () => _openSavedPlaces()),
-        _tile(Icons.place_rounded, 'Berdekatan', const Color(0xFF6636B0),
-            _findNearby),
       ];
 
   List<V6Tile> _bottomTiles() => [
-        _tile(Icons.add_road_rounded, 'Pilihan Laluan',
-            const Color(0xFF126547), _openRouteChoices),
-        _tile(Icons.toll_rounded, 'Kadar Tol Malaysia',
-            const Color(0xFF164F8F), _openTollRates),
+        _tile(Icons.place_rounded, 'Berdekatan', const Color(0xFF6636B0),
+            _findNearby),
         _tile(Icons.warning_amber_rounded, 'Amaran Jalan Raya',
             const Color(0xFF8D2350), _openAlerts, badge: _weatherCount),
         _tile(Icons.settings_rounded, 'Tetapan',
@@ -2186,6 +2182,8 @@ class _NavigationScreenState extends State<NavigationScreen> {
           HomeHeader(compact: compactSearch),
           SizedBox(height: compactSearch ? 8 : 12),
           HomeTileRow(tiles: _topTiles(), compact: compactSearch),
+          SizedBox(height: compactSearch ? 8 : 12),
+          HomeTileRow(tiles: _bottomTiles(), compact: compactSearch),
           SizedBox(height: compactSearch ? 8 : 12),
         ],
         PanelCard(
@@ -2265,13 +2263,44 @@ class _NavigationScreenState extends State<NavigationScreen> {
             ],
           ),
         ],
-        if (showShortcuts) ...[
-          SizedBox(height: compactSearch ? 8 : 12),
-          HomeTileRow(tiles: _bottomTiles(), compact: compactSearch),
-          if (!compactSearch) ...[
-            const SizedBox(height: 12),
-            V7LiveInfoPanel(weatherWarningCount: _weatherCount),
-          ],
+        if (showShortcuts && !compactSearch) ...[
+          const SizedBox(height: 10),
+          SizedBox(
+            height: 40,
+            child: Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _openRouteChoices,
+                    icon: const Icon(Icons.alt_route_rounded, size: 18),
+                    label: const Text('Pilihan Laluan',
+                        style: TextStyle(fontSize: 12)),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: V6.accent,
+                      side: const BorderSide(color: V6.border),
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _openTollRates,
+                    icon: const Icon(Icons.toll_rounded, size: 18),
+                    label: const Text('Semak Tol',
+                        style: TextStyle(fontSize: 12)),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: V6.accent,
+                      side: const BorderSide(color: V6.border),
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          V7LiveInfoPanel(weatherWarningCount: _weatherCount),
         ],
         if ((_results.isNotEmpty || _searchMessage != null) &&
             _searchCtrl.text.trim().length >= 3)
