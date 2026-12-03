@@ -1709,6 +1709,21 @@ class _NavigationScreenState extends State<NavigationScreen> {
         compact: _landscape,
       );
     }
+    if (_homeMode) {
+      // Panel dan hasil carian kekal gelap supaya serasi dengan skrin V7,
+      // termasuk ketika tema telefon berada dalam mod siang.
+      return Theme(
+        data: ThemeData(
+          useMaterial3: true,
+          brightness: Brightness.dark,
+          colorScheme: ColorScheme.fromSeed(
+            seedColor: V6.accent,
+            brightness: Brightness.dark,
+          ).copyWith(surface: V6.card, primary: V6.accent),
+        ),
+        child: _buildSearch(),
+      );
+    }
     return _buildSearch();
   }
 
@@ -2139,7 +2154,12 @@ class _NavigationScreenState extends State<NavigationScreen> {
       ];
 
   Widget _buildSearch() {
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = _homeMode
+        ? ColorScheme.fromSeed(
+            seedColor: V6.accent,
+            brightness: Brightness.dark,
+          ).copyWith(surface: V6.card, primary: V6.accent)
+        : Theme.of(context).colorScheme;
     final searchingPage = _homeMode && _searchFocus.hasFocus;
     final showShortcuts =
         _searchCtrl.text.isEmpty && _homeMode && !searchingPage;
@@ -2169,6 +2189,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
         ],
         PanelCard(
           key: _searchBoxKey,
+          color: _homeMode ? V6.card : null,
           padding: EdgeInsets.zero,
           child: TextField(
             controller: _searchCtrl,
@@ -2294,6 +2315,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
           Padding(
             padding: const EdgeInsets.only(top: 8),
             child: PanelCard(
+              color: _homeMode ? V6.card : null,
               padding: EdgeInsets.zero,
               child: _searchMessage != null
                   ? Padding(
