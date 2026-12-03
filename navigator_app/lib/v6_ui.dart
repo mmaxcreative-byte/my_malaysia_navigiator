@@ -1,14 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 
-/// Palet V6: biru malam + aksen sian (seperti reka bentuk "My Malaysia
-/// Navigator V6").
+/// Palet V7: biru malam + aksen sian premium.
 class V6 {
-  static const Color bg = Color(0xFF0A1730);
-  static const Color bgTop = Color(0xFF0E2348);
-  static const Color card = Color(0xFF13284A);
-  static const Color cardHigh = Color(0xFF1A3460);
-  static const Color border = Color(0xFF29467A);
-  static const Color accent = Color(0xFF22D3EE);
+  static const Color bg = Color(0xFF06152E);
+  static const Color bgTop = Color(0xFF0A2554);
+  static const Color card = Color(0xFF0D2B56);
+  static const Color cardHigh = Color(0xFF143D78);
+  static const Color border = Color(0xFF2472A7);
+  static const Color accent = Color(0xFF14E6F2);
   static const Color accentDark = Color(0xFF0E7490);
   static const Color text = Color(0xFFF1F6FF);
   static const Color textDim = Color(0xFFA9BBD6);
@@ -104,22 +103,31 @@ class V6Tile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final count = badge;
+    final radius = BorderRadius.circular(compact ? 12 : 18);
     return Material(
-      color: color,
-      borderRadius: BorderRadius.circular(compact ? 12 : 16),
+      color: Colors.transparent,
+      borderRadius: radius,
       child: InkWell(
-        borderRadius: BorderRadius.circular(compact ? 12 : 16),
+        borderRadius: radius,
         onTap: onTap,
         child: Container(
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(compact ? 12 : 16),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
+            borderRadius: radius,
+            border: Border.all(color: iconColor.withValues(alpha: 0.50)),
+            boxShadow: [
+              BoxShadow(
+                color: iconColor.withValues(alpha: 0.16),
+                blurRadius: compact ? 7 : 14,
+                offset: const Offset(0, 4),
+              ),
+            ],
             gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
               colors: [
-                Colors.white.withValues(alpha: 0.10),
-                Colors.black.withValues(alpha: 0.10),
+                Color.lerp(color, iconColor, 0.16)!,
+                color,
+                Color.lerp(color, Colors.black, 0.20)!,
               ],
             ),
           ),
@@ -132,7 +140,7 @@ class V6Tile extends StatelessWidget {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(icon, color: iconColor, size: compact ? 22 : 30),
+                    Icon(icon, color: iconColor, size: compact ? 25 : 34),
                     SizedBox(height: compact ? 3 : 6),
                     Text(
                       label,
