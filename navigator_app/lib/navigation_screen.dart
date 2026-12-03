@@ -1265,6 +1265,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
         options: options,
         selected: _route,
         quotes: _tollQuotes,
+        destinationName: _destination?.name,
       ),
     );
     if (!mounted || _routeOptions != options || _loadingRoute || _navigating) {
