@@ -1841,21 +1841,39 @@ class _NavigationScreenState extends State<NavigationScreen> {
   /// Butang bawah laman utama: tukar ke paparan peta.
   Widget _buildHomeBottom() {
     return Center(
-      child: FilledButton.icon(
-        style: FilledButton.styleFrom(
-          backgroundColor: const Color(0xCC13284A),
-          foregroundColor: Colors.white,
-          side: const BorderSide(color: Color(0xFF29467A)),
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            colors: [Color(0xFF19D9EB), Color(0xFF3B91F5)],
+            begin: Alignment.centerLeft,
+            end: Alignment.centerRight,
+          ),
+          borderRadius: BorderRadius.circular(24),
+          boxShadow: const [
+            BoxShadow(color: Color(0x6618BCF0),
+                blurRadius: 18, offset: Offset(0, 6)),
+          ],
         ),
-        onPressed: () {
-          _searchFocus.unfocus();
-          setState(() => _showMap = true);
-          final pos = _myPos;
-          if (pos != null) _flyTo(pos, zoom: 15);
-        },
-        icon: const Icon(Icons.map_rounded),
-        label: const Text('Lihat peta'),
+        child: FilledButton.icon(
+          style: FilledButton.styleFrom(
+            backgroundColor: Colors.transparent,
+            shadowColor: Colors.transparent,
+            foregroundColor: const Color(0xFF061D35),
+            padding: const EdgeInsets.symmetric(
+                horizontal: 28, vertical: 15),
+            shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(24)),
+          ),
+          onPressed: () {
+            _searchFocus.unfocus();
+            setState(() => _showMap = true);
+            final pos = _myPos;
+            if (pos != null) _flyTo(pos, zoom: 15);
+          },
+          icon: const Icon(Icons.explore_rounded, size: 23),
+          label: const Text('Terokai peta',
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+        ),
       ),
     );
   }
