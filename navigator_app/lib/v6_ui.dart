@@ -334,3 +334,84 @@ class V6PrimaryButton extends StatelessWidget {
     );
   }
 }
+
+
+/// Bottom bar V7: actions sebenar sahaja, bukan butang hiasan.
+class V7BottomNav extends StatelessWidget {
+  const V7BottomNav({
+    super.key,
+    required this.onHome,
+    required this.onMap,
+    required this.onTrips,
+    required this.onSettings,
+    this.selectedIndex = 0,
+  });
+
+  final VoidCallback onHome;
+  final VoidCallback onMap;
+  final VoidCallback onTrips;
+  final VoidCallback onSettings;
+  final int selectedIndex;
+
+  @override
+  Widget build(BuildContext context) {
+    final items = <(IconData, String, VoidCallback)>[
+      (Icons.home_rounded, 'Utama', onHome),
+      (Icons.map_rounded, 'Peta', onMap),
+      (Icons.route_rounded, 'Perjalanan', onTrips),
+      (Icons.settings_rounded, 'Tetapan', onSettings),
+    ];
+    return Container(
+      height: 64,
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [Color(0xF7082855), Color(0xF706193D)],
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+        ),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFF1768A0)),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x6600AADD),
+            blurRadius: 12,
+            offset: Offset(0, -3),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          for (var i = 0; i < items.length; i++)
+            Expanded(
+              child: InkWell(
+                key: ValueKey('v7-tab-$i'),
+                borderRadius: BorderRadius.circular(16),
+                onTap: items[i].$3,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(items[i].$1,
+                        size: 23,
+                        color: i == selectedIndex
+                            ? V6.accent : V6.textDim),
+                    const SizedBox(height: 3),
+                    Text(
+                      items[i].$2,
+                      maxLines: 1,
+                      style: TextStyle(
+                        color: i == selectedIndex
+                            ? V6.accent : V6.textDim,
+                        fontSize: 10.5,
+                        fontWeight: i == selectedIndex
+                            ? FontWeight.w900 : FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
