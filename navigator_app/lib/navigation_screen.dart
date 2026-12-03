@@ -2119,9 +2119,9 @@ class _NavigationScreenState extends State<NavigationScreen> {
       children: [
         if (showShortcuts) ...[
           HomeHeader(compact: compactSearch),
-          SizedBox(height: compactSearch ? 6 : 10),
+          SizedBox(height: compactSearch ? 8 : 12),
           HomeTileRow(tiles: _topTiles(), compact: compactSearch),
-          SizedBox(height: compactSearch ? 6 : 10),
+          SizedBox(height: compactSearch ? 8 : 12),
         ],
         PanelCard(
           key: _searchBoxKey,
