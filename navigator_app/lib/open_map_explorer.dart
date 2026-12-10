@@ -345,7 +345,12 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
             bottom: 18,
             child: SafeArea(
               top: false,
-              child: DecoratedBox(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(context).height * 0.48,
+                ),
+                child: SingleChildScrollView(
+                  child: DecoratedBox(
                 decoration: BoxDecoration(
                   color: const Color(0xF4092548),
                   borderRadius: BorderRadius.circular(19),
@@ -462,6 +467,8 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
                             color: Color(0xFFAAD0DF), fontSize: 10),
                       ),
                     ],
+                  ),
+                ),
                   ),
                 ),
               ),
