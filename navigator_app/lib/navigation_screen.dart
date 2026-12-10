@@ -1939,9 +1939,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
           ),
           onPressed: () {
             _searchFocus.unfocus();
-            setState(() => _showMap = true);
-            final pos = _myPos;
-            if (pos != null) _flyTo(pos, zoom: 15);
+            unawaited(_openOpenMap());
           },
           icon: const Icon(Icons.explore_rounded, size: 23),
           label: const Text('Terokai peta',
@@ -1957,9 +1955,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
           },
           onMap: () {
             _searchFocus.unfocus();
-            setState(() => _showMap = true);
-            final pos = _myPos;
-            if (pos != null) unawaited(_flyTo(pos, zoom: 15));
+            unawaited(_openOpenMap());
           },
           onTrips: _openRouteChoices,
           onSettings: _openSettings,
