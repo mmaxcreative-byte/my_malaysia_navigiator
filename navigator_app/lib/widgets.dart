@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'hybrid_routing_api.dart';
 import 'instructions_ms.dart';
 import 'models.dart';
 import 'v6_ui.dart';
@@ -251,12 +252,16 @@ class RouteOptionsSheet extends StatefulWidget {
     required this.selected,
     required this.quotes,
     this.destinationName,
+    this.compareOsm,
   });
 
   final List<NavRoute> options;
   final NavRoute? selected;
   final Map<NavRoute, Future<double?>> quotes;
   final String? destinationName;
+
+  /// Hanya dipanggil atas permintaan pengguna, bukan secara automatik.
+  final Future<HybridRouteEstimate> Function()? compareOsm;
 
   @override
   State<RouteOptionsSheet> createState() => _RouteOptionsSheetState();
@@ -266,6 +271,16 @@ class _RouteOptionsSheetState extends State<RouteOptionsSheet> {
   late NavRoute? _picked = widget.selected ??
       (widget.options.isEmpty ? null : widget.options.first);
   int _routeFilter = 0; // 0: cadangan, 1: tanpa tol, 2: bertol
+  Future<HybridRouteEstimate>? _osmResult;
+  bool _osmRequested = false;
+
+  void _compareOsmOnce() {
+    if (_osmRequested || widget.compareOsm == null) return;
+    setState(() {
+      _osmRequested = true;
+      _osmResult = widget.compareOsm!();
+    });
+  }
 
   static bool _free(NavRoute r) => r.avoidTolls || !r.hasToll;
 
@@ -549,6 +564,102 @@ class _RouteOptionsSheetState extends State<RouteOptionsSheet> {
                         if (_visible(route)) card(index, route),
                       const SizedBox(height: 6),
                       summary,
+                      if (widget.compareOsm != null) ...[
+                        const SizedBox(height: 16),
+                        Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0C314A),
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: V6.border),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              const Text('Hybrid Engine V8 • Beta',
+                                  style: TextStyle(
+                                    color: V6.accent,
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w900,
+                                  )),
+                              const SizedBox(height: 7),
+                              const Text(
+                                'Bandingkan jarak dan masa anggaran OSM/OSRM. '
+                                'Tiada data trafik langsung, tol atau panduan '
+                                'lorong. Laluan Mapbox kekal digunakan untuk navigasi.',
+                                style: TextStyle(
+                                  color: V6.textDim,
+                                  fontSize: 12.5,
+                                ),
+                              ),
+                              const SizedBox(height: 9),
+                              if (!_osmRequested)
+                                OutlinedButton.icon(
+                                  key: const ValueKey('compare-osm-v8'),
+                                  onPressed: _compareOsmOnce,
+                                  icon: const Icon(Icons.alt_route_rounded),
+                                  label: const Text('Bandingkan dengan OSM'),
+                                )
+                              else
+                                FutureBuilder<HybridRouteEstimate>(
+                                  future: _osmResult,
+                                  builder: (ctx, snapshot) {
+                                    if (snapshot.connectionState !=
+                                        ConnectionState.done) {
+                                      return const Row(
+                                        children: [
+                                          SizedBox.square(
+                                            dimension: 18,
+                                            child: CircularProgressIndicator(
+                                                strokeWidth: 2),
+                                          ),
+                                          SizedBox(width: 12),
+                                          Expanded(child: Text(
+                                            'Mendapatkan anggaran OSM...',
+                                            style: TextStyle(color: V6.text),
+                                          )),
+                                        ],
+                                      );
+                                    }
+                                    if (snapshot.hasError ||
+                                        !snapshot.hasData) {
+                                      return const Text(
+                                        'Anggaran OSM tidak tersedia. '
+                                        'Gunakan laluan Mapbox seperti biasa.',
+                                        style: TextStyle(color: V6.textDim),
+                                      );
+                                    }
+                                    final result = snapshot.data!;
+                                    return Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          '${formatDuration(result.durationSeconds)}'
+                                          ' • ${formatDistance(result.distanceMeters)}',
+                                          key: const ValueKey('osm-estimate-v8'),
+                                          style: const TextStyle(
+                                            color: V6.text,
+                                            fontWeight: FontWeight.w900,
+                                            fontSize: 20,
+                                          ),
+                                        ),
+                                        const Text(
+                                          'Anggaran OSM tanpa trafik langsung; '
+                                          'status tol tidak diketahui. '
+                                          'Bukan laluan navigasi yang dipilih.',
+                                          style: TextStyle(
+                                            color: V6.textDim,
+                                            fontSize: 12,
+                                          ),
+                                        ),
+                                      ],
+                                    );
+                                  },
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),

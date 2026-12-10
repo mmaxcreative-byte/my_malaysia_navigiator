@@ -6,12 +6,12 @@ import 'package:navigator_app/widgets.dart';
 import 'package:navigator_app/models.dart';
 
 void main() {
-  testWidgets('V7 hero uses current version and Malaysia tagline',
+  testWidgets('V8 hero uses current version and Malaysia tagline',
       (tester) async {
     await tester.pumpWidget(const MaterialApp(
       home: Scaffold(body: HomeHeader()),
     ));
-    expect(find.textContaining('V7'), findsOneWidget);
+    expect(find.textContaining('V8 Beta'), findsOneWidget);
     expect(find.text('Navigasi Pintar untuk Malaysia'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

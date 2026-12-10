@@ -12,7 +12,9 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import 'alerts_api.dart';
 import 'app_theme.dart';
 import 'config.dart';
+import 'driving_camera.dart';
 import 'geo_utils.dart';
+import 'hybrid_routing_api.dart';
 import 'instructions_ms.dart';
 import 'mapbox_api.dart';
 import 'models.dart';
@@ -55,6 +57,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
       MapboxApi(kMapboxToken, googlePlacesKey: kGooglePlacesKey);
   final VoiceGuide _voice = VoiceGuide();
   final TollRates _tollRates = TollRates();
+  final HybridRoutingApi _hybridRouting = const HybridRoutingApi();
 
   // Peta
   mb.MapboxMap? _map;
@@ -425,13 +428,21 @@ class _NavigationScreenState extends State<NavigationScreen> {
             right: 0)
         : mb.MbxEdgeInsets(
             top: _screen.height * 0.40, left: 0, bottom: 0, right: 0);
-    final baseZoom = _speedKmh > 80 ? 15.5 : (_speedKmh > 50 ? 16.3 : 17.0);
+    final zoom = DrivingCameraPolicy.zoom(
+      speedKmh: _speedKmh,
+      maneuverMeters: _distToManeuver,
+      userOffset: _navigationView.zoomOffset,
+    );
+    final pitch = DrivingCameraPolicy.pitch(
+      show3d: _show3d,
+      maneuverMeters: _distToManeuver,
+    );
     try {
       await map.easeTo(
         mb.CameraOptions(
           center: _pt(pos),
-          zoom: baseZoom + _navigationView.zoomOffset,
-          pitch: _show3d ? 60 : 0,
+          zoom: zoom,
+          pitch: pitch,
           bearing: _heading,
           padding: padding,
         ),
@@ -1255,6 +1266,12 @@ class _NavigationScreenState extends State<NavigationScreen> {
 
   Future<void> _chooseRoute() async {
     final options = _routeOptions;
+    final origin = _myPos;
+    final destination = _destination;
+    final stop = _stop;
+    final hybridPoints = origin == null || destination == null
+        ? <LatLng>[]
+        : [origin, if (stop != null) stop.location, destination.location];
     final chosen = await showModalBottomSheet<NavRoute>(
       context: context,
       isScrollControlled: true,
@@ -1266,6 +1283,9 @@ class _NavigationScreenState extends State<NavigationScreen> {
         selected: _route,
         quotes: _tollQuotes,
         destinationName: _destination?.name,
+        compareOsm: hybridPoints.length >= 2
+            ? () => _hybridRouting.compare(hybridPoints)
+            : null,
       ),
     );
     if (!mounted || _routeOptions != options || _loadingRoute || _navigating) {
@@ -2240,6 +2260,18 @@ class _NavigationScreenState extends State<NavigationScreen> {
           ),
         ),
         if (searchingPage) ...[
+          const SizedBox(height: 9),
+          const Padding(
+            padding: EdgeInsets.only(left: 6),
+            child: Text(
+              'Carian gabungan Mapbox + OpenStreetMap (Photon)',
+              style: TextStyle(
+                color: Color(0xFFB3D5ED),
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
           const SizedBox(height: 12),
           Wrap(
             spacing: 8,
