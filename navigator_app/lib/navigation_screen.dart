@@ -2260,6 +2260,18 @@ class _NavigationScreenState extends State<NavigationScreen> {
           ),
         ),
         if (searchingPage) ...[
+          const SizedBox(height: 9),
+          const Padding(
+            padding: EdgeInsets.only(left: 6),
+            child: Text(
+              'Carian gabungan Mapbox + OpenStreetMap (Photon)',
+              style: TextStyle(
+                color: Color(0xFFB3D5ED),
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
           const SizedBox(height: 12),
           Wrap(
             spacing: 8,
