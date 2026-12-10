@@ -4,6 +4,7 @@ import 'package:maplibre_gl/maplibre_gl.dart' as ml;
 import 'package:material_ui/material_ui.dart';
 
 import 'hybrid_routing_api.dart';
+import 'hybrid_sources.dart';
 import 'models.dart';
 
 /// Paparan peta alternatif sebenar: MapLibre Native + OpenFreeMap + OSM.
@@ -36,6 +37,10 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
   String? _error;
   List<LatLng>? _route;
   final _osrm = const HybridRoutingApi();
+  final _valhalla = const ValhallaEstimateApi();
+  final _tomtom = const TomTomTrafficApi();
+  HybridRouteEstimate? _valhallaEstimate;
+  int? _tomtomCount;
 
   static const _lightStyle = 'https://tiles.openfreemap.org/styles/liberty';
   static const _darkStyle = 'https://tiles.openfreemap.org/styles/dark';
@@ -134,6 +139,36 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
       if (mounted) {
         setState(() => _error = 'Gagal mendapatkan laluan OSM.');
       }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _loadValhalla() async {
+    if (_loading || widget.destination == null) return;
+    setState(() { _loading = true; _error = null; });
+    try {
+      final estimate = await _valhalla.compare([
+        widget.initialLocation,
+        if (widget.via != null) widget.via!,
+        widget.destination!.location,
+      ]);
+      if (mounted) setState(() => _valhallaEstimate = estimate);
+    } on HybridRoutingException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _loadTomTom() async {
+    if (_loading || !_tomtom.configured) return;
+    setState(() { _loading = true; _error = null; });
+    try {
+      final count = await _tomtom.incidentCount(widget.initialLocation);
+      if (mounted) setState(() => _tomtomCount = count);
+    } on HybridRoutingException catch (e) {
+      if (mounted) setState(() => _error = e.message);
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -298,6 +333,37 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
                           },
                           icon: const Icon(Icons.my_location),
                           label: const Text('Lokasi semasa'),
+                        ),
+                      if (widget.destination != null) ...[
+                        const SizedBox(height: 6),
+                        OutlinedButton.icon(
+                          onPressed: _loading ? null : _loadValhalla,
+                          icon: const Icon(Icons.route_rounded),
+                          label: const Text('Bandingkan ETA Valhalla'),
+                        ),
+                      ],
+                      if (_valhallaEstimate != null)
+                        Text(
+                          'Valhalla: ${(_valhallaEstimate!.distanceMeters / 1000).toStringAsFixed(1)} km'
+                          ' • ${(_valhallaEstimate!.durationSeconds / 60).round()} min'
+                          ' (tanpa trafik langsung / tol)',
+                          style: const TextStyle(
+                            color: Color(0xFF9BFFF0),
+                            fontSize: 12,
+                          ),
+                        ),
+                      if (_tomtom.configured)
+                        OutlinedButton.icon(
+                          onPressed: _loading ? null : _loadTomTom,
+                          icon: const Icon(Icons.traffic_rounded),
+                          label: const Text('Semak insiden TomTom'),
+                        ),
+                      if (_tomtomCount != null)
+                        Text(
+                          'TomTom: $_tomtomCount insiden dalam lingkungan '
+                          'kira-kira 1–2 km. Semak kedudukan sebelum memandu.',
+                          style: const TextStyle(color: Color(0xFF9BFFF0),
+                              fontSize: 12),
                         ),
                       const SizedBox(height: 4),
                       const Text(
