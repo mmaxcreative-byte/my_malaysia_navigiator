@@ -1,0 +1,85 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:navigator_app/hybrid_routing_api.dart';
+import 'package:navigator_app/hybrid_sources.dart';
+import 'package:navigator_app/models.dart';
+import 'package:navigator_app/overture_places.dart';
+
+void main() {
+  test('OSRM route geometry must be GeoJSON and real coordinates', () {
+    final pts = HybridRoutingApi.parseGeometry({
+      'code': 'Ok',
+      'routes': [
+        {
+          'geometry': {
+            'type': 'LineString',
+            'coordinates': [
+              [101.71, 3.13],
+              [101.72, 3.14],
+            ],
+          },
+        },
+      ],
+    });
+    expect(pts.length, 2);
+    expect(pts.first.lat, 3.13);
+    expect(pts.first.lng, 101.71);
+    expect(
+      () => HybridRoutingApi.parseGeometry({
+        'code': 'NoRoute',
+        'routes': [],
+      }),
+      throwsA(isA<HybridRoutingException>()),
+    );
+  });
+
+  test('Valhalla request and summary only show data actually returned', () {
+    final body = ValhallaEstimateApi.requestBody(const [
+      LatLng(3.1, 101.7),
+      LatLng(3.3, 101.8),
+    ]);
+    expect(body['costing'], 'auto');
+    expect(body['shape_format'], 'no_shape');
+    final estimate = ValhallaEstimateApi.parse({
+      'trip': {
+        'summary': {'length': 21.2, 'time': 1550}
+      }
+    });
+    expect(estimate.distanceMeters, 21200);
+    expect(estimate.durationSeconds, 1550);
+    expect(
+      () => ValhallaEstimateApi.parse({'trip': {}}),
+      throwsA(isA<HybridRoutingException>()),
+    );
+  });
+
+  test('TomTom count uses present incidents only, no fake zero', () {
+    final uri = TomTomTrafficApi.buildUri(
+        const LatLng(3.15, 101.74), 'dummy');
+    expect(uri.scheme, 'https');
+    expect(uri.host, 'api.tomtom.com');
+    expect(uri.path, '/traffic/services/5/incidentDetails');
+    expect(uri.queryParameters['timeValidityFilter'], 'present');
+    expect(TomTomTrafficApi.parseCount({'incidents': [{}, {}]}), 2);
+    expect(
+      () => TomTomTrafficApi.parseCount({}),
+      throwsA(isA<HybridRoutingException>()),
+    );
+  });
+
+  test('Overture import reads only legitimate points, not sample pins', () {
+    final places = OverturePlaces.parse('''
+      {"type":"FeatureCollection","features":[
+        {"type":"Feature","properties":{"name":"Contoh A"},
+         "geometry":{"type":"Point","coordinates":[101.71,3.14]}},
+        {"type":"Feature","properties":{"name":"Tidak sah"},
+         "geometry":{"type":"Point","coordinates":[300,300]}},
+        {"type":"Feature","properties":{"name":""},
+         "geometry":{"type":"Point","coordinates":[101.72,3.15]}}
+      ]}
+    ''');
+    expect(places.length, 1);
+    expect(places.single.name, 'Contoh A');
+    expect(OverturePlaces.parse('{"type":"FeatureCollection","features":[]}'),
+        isEmpty);
+  });
+}
