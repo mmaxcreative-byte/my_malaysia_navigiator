@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'hybrid_routing_api.dart';
 import 'hybrid_sources.dart';
 import 'models.dart';
+import 'overture_places.dart';
 
 /// Paparan peta alternatif sebenar: MapLibre Native + OpenFreeMap + OSM.
 ///
@@ -41,6 +42,8 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
   final _tomtom = const TomTomTrafficApi();
   HybridRouteEstimate? _valhallaEstimate;
   int? _tomtomCount;
+  int? _overtureCount;
+  final _overture = const OverturePlaces();
 
   static const _lightStyle = 'https://tiles.openfreemap.org/styles/liberty';
   static const _darkStyle = 'https://tiles.openfreemap.org/styles/dark';
@@ -138,6 +141,39 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
     } catch (_) {
       if (mounted) {
         setState(() => _error = 'Gagal mendapatkan laluan OSM.');
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _loadOverture() async {
+    if (_loading) return;
+    setState(() { _loading = true; _error = null; });
+    try {
+      final places = await _overture.load();
+      final controller = _controller;
+      if (controller == null || !_styleLoaded) {
+        throw const FormatException('Peta belum sedia.');
+      }
+      await controller.clearCircles();
+      if (places.isNotEmpty) {
+        await controller.addCircles([
+          for (final place in places)
+            ml.CircleOptions(
+              geometry: _point(place.location),
+              circleRadius: 4.5,
+              circleColor: '#FFD36B',
+              circleStrokeColor: '#082845',
+              circleStrokeWidth: 1.5,
+            ),
+        ]);
+      }
+      if (mounted) setState(() => _overtureCount = places.length);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error =
+          'Data Overture belum tersedia. Import GeoJSON Malaysia dahulu.');
       }
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -351,6 +387,22 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
                             color: Color(0xFF9BFFF0),
                             fontSize: 12,
                           ),
+                        ),
+                      const SizedBox(height: 5),
+                      OutlinedButton.icon(
+                        key: const ValueKey('load-overture'),
+                        onPressed: _loading ? null : _loadOverture,
+                        icon: const Icon(Icons.place_outlined),
+                        label: const Text('Lapisan lokasi Overture'),
+                      ),
+                      if (_overtureCount != null)
+                        Text(
+                          _overtureCount == 0
+                              ? 'Tiada POI Overture dibundel. '
+                                'Eksport data Malaysia dahulu.'
+                              : 'Overture: $_overtureCount POI sebenar dimuatkan',
+                          style: const TextStyle(
+                              color: Color(0xFF9BFFF0), fontSize: 12),
                         ),
                       if (_tomtom.configured)
                         OutlinedButton.icon(
