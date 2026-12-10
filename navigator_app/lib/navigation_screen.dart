@@ -309,7 +309,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
     final map = _map;
     if (map == null || !_locationReady) return;
     // Anak panah berputar mengikut arah pergerakan kenderaan.
-    _arrowPuck ??= await buildArrowPuck();
+    _arrowPuck ??= await buildArrowPuck(size: 112);
     final arrow = _arrowPuck;
     try {
       await map.location.updateSettings(mb.LocationComponentSettings(
@@ -494,7 +494,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
       case 'severe':
         return _night ? 0xFFFF4E9B : 0xFF8B0000;
       default:
-        return _night ? 0xFF49D8FA : 0xFF00B5E4;
+        return _night ? 0xFF22CFFF : 0xFF118FFF;
     }
   }
 
@@ -617,21 +617,29 @@ class _NavigationScreenState extends State<NavigationScreen> {
                 lineWidth: 5,
                 lineOpacity: 0.8,
               ),
-        // Cahaya lembut di sekeliling laluan.
+        // Halo sian berlapis supaya laluan jelas di atas bangunan 3D.
+        // Lapisan blur dan garis asas digunakan bersama anotasi trafik sebenar.
         mb.PolylineAnnotationOptions(
           geometry: all,
-          lineColor: _night ? 0xFF54DDF3 : 0xFF25C8EC,
-          lineWidth: 19,
-          lineOpacity: _night ? 0.34 : 0.20,
+          lineColor: 0xFF22DFF7,
+          lineWidth: _navigating ? 32 : 26,
+          lineOpacity: _night ? 0.64 : 0.39,
           lineSortKey: 1,
-          lineBlur: 5,
+          lineBlur: 8,
         ),
-        // Garis tepi memisahkan laluan daripada peta.
         mb.PolylineAnnotationOptions(
           geometry: all,
-          lineColor: _night ? 0xFF073553 : 0xFF073F61,
+          lineColor: 0xFF56F4FF,
+          lineWidth: _navigating ? 21 : 18,
+          lineOpacity: _night ? 0.47 : 0.30,
+          lineSortKey: 1.5,
+          lineBlur: 3,
+        ),
+        mb.PolylineAnnotationOptions(
+          geometry: all,
+          lineColor: 0xFF062F6C,
           lineSortKey: 2,
-          lineWidth: _night ? 14 : 12,
+          lineWidth: _navigating ? 17 : 15,
         ),
       ];
 
@@ -646,7 +654,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
             geometry: line(coords.sublist(start, i + 1)),
             lineColor: _congestionColor(level(start)),
             lineSortKey: 3,
-            lineWidth: _night ? 10 : 8,
+            lineWidth: _navigating ? 12 : 11,
           ));
           start = i;
         }
