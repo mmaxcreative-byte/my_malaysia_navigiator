@@ -63,17 +63,16 @@ class MapRoundButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return Material(
       elevation: 4,
       shape: CircleBorder(
-        side: BorderSide(color: active ? scheme.primary : scheme.outlineVariant),
+        side: BorderSide(color: active ? const Color(0xFF4AEEE8) : const Color(0xFF287FA5)),
       ),
-      color: active ? scheme.primary : scheme.surface,
+      color: const Color(0xF20B3056),
       child: IconButton(
         tooltip: tooltip,
         icon: Icon(icon),
-        color: active ? scheme.onPrimary : scheme.primary,
+        color: active ? const Color(0xFF6FF5EA) : const Color(0xFF8EE9FF),
         onPressed: onPressed,
       ),
     );
