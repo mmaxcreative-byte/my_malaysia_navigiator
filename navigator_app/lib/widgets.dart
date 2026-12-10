@@ -63,17 +63,16 @@ class MapRoundButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return Material(
       elevation: 4,
       shape: CircleBorder(
-        side: BorderSide(color: active ? scheme.primary : scheme.outlineVariant),
+        side: BorderSide(color: active ? const Color(0xFF4AEEE8) : const Color(0xFF287FA5)),
       ),
-      color: active ? scheme.primary : scheme.surface,
+      color: const Color(0xF20B3056),
       child: IconButton(
         tooltip: tooltip,
         icon: Icon(icon),
-        color: active ? scheme.onPrimary : scheme.primary,
+        color: active ? const Color(0xFF6FF5EA) : const Color(0xFF8EE9FF),
         onPressed: onPressed,
       ),
     );
@@ -98,9 +97,9 @@ class LaneStrip extends StatelessWidget {
     final hasPreferred = lanes.any((lane) => lane.valid && lane.active);
     return Container(
       decoration: BoxDecoration(
-        color: const Color(0xF20F1B2E),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.white12),
+        color: const Color(0xF50A294B),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFF218CAA)),
       ),
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
       child: Row(
@@ -133,9 +132,9 @@ class LaneStrip extends StatelessWidget {
         margin: const EdgeInsets.symmetric(horizontal: 2),
         padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 4),
         decoration: BoxDecoration(
-          color: preferred ? const Color(0xFF1A73E8) : Colors.transparent,
+          color: preferred ? const Color(0xFF007EBD) : Colors.transparent,
           border: Border.all(
-              color: preferred ? const Color(0xFF8AB8FF) : Colors.white12),
+              color: preferred ? const Color(0xFF5BF1ED) : Colors.white12),
           borderRadius: BorderRadius.circular(8),
         ),
         child: FittedBox(
@@ -942,8 +941,7 @@ class RoutePreviewCard extends StatelessWidget {
   }
 }
 
-/// Papan arahan hijau di atas (anak panah, jarak, arahan) dengan
-/// anak panah lorong di bawahnya — gaya V6.
+/// Papan arahan V8.1 biru-turquoise premium dengan panduan lorong.
 class ManeuverBanner extends StatelessWidget {
   const ManeuverBanner({
     super.key,
@@ -970,26 +968,26 @@ class ManeuverBanner extends StatelessWidget {
     final nextStep = next;
 
     final card = Material(
-      elevation: 10,
-      shadowColor: Colors.black54,
-      borderRadius: BorderRadius.circular(compact ? 14 : 18),
+      elevation: 12,
+      shadowColor: const Color(0xBB00C9F4),
+      borderRadius: BorderRadius.circular(compact ? 16 : 22),
       clipBehavior: Clip.antiAlias,
       child: DecoratedBox(
         decoration: BoxDecoration(
           gradient: const LinearGradient(
-            colors: [Color(0xFF22A65A), Color(0xFF137A3E)],
+            colors: [Color(0xFF092A55), Color(0xFF095B86), Color(0xFF087E8D)],
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
           ),
-          border: Border.all(color: const Color(0xFF6EE7A0), width: 1.2),
-          borderRadius: BorderRadius.circular(compact ? 14 : 18),
+          border: Border.all(color: const Color(0xFF3CE2F4), width: 1.4),
+          borderRadius: BorderRadius.circular(compact ? 16 : 22),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
-              padding: EdgeInsets.fromLTRB(compact ? 10 : 14, compact ? 8 : 12,
+              padding: EdgeInsets.fromLTRB(compact ? 10 : 14, compact ? 10 : 14,
                   compact ? 10 : 14, compact ? 8 : 12),
               child: Row(
                 children: [
@@ -1005,7 +1003,7 @@ class ManeuverBanner extends StatelessWidget {
                           formatDistance(distance),
                           style: TextStyle(
                             color: Colors.white,
-                            fontSize: compact ? 22 : 30,
+                            fontSize: compact ? 24 : 32,
                             fontWeight: FontWeight.w900,
                             height: 1.05,
                           ),
@@ -1019,7 +1017,7 @@ class ManeuverBanner extends StatelessWidget {
                                 if (step.exitNumber != null)
                                   _Badge(
                                     text: 'EXIT ${step.exitNumber}',
-                                    color: const Color(0xFF0B5D2C),
+                                    color: const Color(0xFF0B416D),
                                   ),
                                 if (route != null)
                                   _Badge(
@@ -1035,7 +1033,7 @@ class ManeuverBanner extends StatelessWidget {
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             color: Colors.white,
-                            fontSize: compact ? 14 : 18,
+                            fontSize: compact ? 15 : 19,
                             fontWeight: FontWeight.w800,
                             height: 1.15,
                           ),
@@ -1073,7 +1071,7 @@ class ManeuverBanner extends StatelessWidget {
             ),
             if (nextStep != null)
               Container(
-                color: const Color(0x33000000),
+                color: const Color(0xCC061C3E),
                 padding: EdgeInsets.symmetric(
                     horizontal: compact ? 10 : 14, vertical: 6),
                 child: Row(
@@ -1197,9 +1195,9 @@ class SpeedBadge extends StatelessWidget {
           elevation: 6,
           shape: CircleBorder(
             side: BorderSide(
-                color: over ? const Color(0xFFFF8A80) : Colors.white24),
+                color: over ? const Color(0xFFFF8A80) : const Color(0xFF20CBE8)),
           ),
-          color: over ? const Color(0xFFD32F2F) : const Color(0xF2132036),
+          color: over ? const Color(0xFFD32F2F) : const Color(0xF2082B52),
           child: SizedBox(
             width: 66,
             height: 66,
@@ -1239,9 +1237,9 @@ class RoadNamePill extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
       decoration: BoxDecoration(
-        color: kNavPanel,
+        color: const Color(0xF2082B52),
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.white24),
+        border: Border.all(color: const Color(0xFF268AB9)),
       ),
       child: Text(
         name,
@@ -1286,11 +1284,11 @@ class TripBar extends StatelessWidget {
         ? const Color(0xFFFF6B6B)
         : delayMin >= 3
             ? const Color(0xFFFFB74D)
-            : Colors.white;
+            : const Color(0xFF68EDE4);
 
     Widget round(IconData icon, String tip, VoidCallback onTap) => Material(
-          color: const Color(0xFF1C2C46),
-          shape: const CircleBorder(side: BorderSide(color: Colors.white24)),
+          color: const Color(0xFF153D66),
+          shape: const CircleBorder(side: BorderSide(color: Color(0xFF4C93BA))),
           child: IconButton(
             tooltip: tip,
             onPressed: onTap,
@@ -1300,10 +1298,10 @@ class TripBar extends StatelessWidget {
 
     return Material(
       elevation: 10,
-      color: const Color(0xF20F1B2E),
+      color: const Color(0xF4082447),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(compact ? 16 : 22),
-        side: const BorderSide(color: Color(0xFF2C4266)),
+        borderRadius: BorderRadius.circular(compact ? 18 : 24),
+        side: const BorderSide(color: Color(0xFF278CB5), width: 1.3),
       ),
       child: Padding(
         padding: EdgeInsets.symmetric(
