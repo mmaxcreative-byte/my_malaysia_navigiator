@@ -366,6 +366,11 @@ class _NavigationScreenState extends State<NavigationScreen> {
     _map = map;
     try {
       _lineManager = await map.annotations.createPolylineAnnotationManager();
+      // Mapbox Standard: polyline laluan dahulu terlindung oleh bangunan 3D.
+      // 1.0 memastikan segmen yang di-occlude kekal jelas (bukannya 0 default).
+      // Ini memperbaiki masalah garisan biru gelap dalam screenshot sebenar.
+      await _lineManager?.setLineOcclusionOpacity(1.0);
+      await _lineManager?.setLineEmissiveStrength(1.4);
       _fuelManager = await map.annotations.createCircleAnnotationManager();
       _stopManager = await map.annotations.createCircleAnnotationManager();
       _signalManager = await map.annotations.createPointAnnotationManager();
@@ -387,6 +392,12 @@ class _NavigationScreenState extends State<NavigationScreen> {
   /// Dipanggil setiap kali gaya peta siap dimuatkan (termasuk tukar tema).
   Future<void> _onStyleLoaded() async {
     await _applyMapLook();
+    try {
+      await _lineManager?.setLineOcclusionOpacity(1.0);
+      await _lineManager?.setLineEmissiveStrength(1.4);
+    } catch (_) {
+      // Sesetengah gaya/versi SDK mungkin tidak menyokong efek tersebut.
+    }
     await _enablePuck();
     await _refreshRouteDrawing();
     await _drawMarkers();
