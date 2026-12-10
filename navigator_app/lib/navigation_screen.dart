@@ -13,6 +13,7 @@ import 'alerts_api.dart';
 import 'app_theme.dart';
 import 'config.dart';
 import 'geo_utils.dart';
+import 'hybrid_routing_api.dart';
 import 'instructions_ms.dart';
 import 'mapbox_api.dart';
 import 'models.dart';
@@ -55,6 +56,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
       MapboxApi(kMapboxToken, googlePlacesKey: kGooglePlacesKey);
   final VoiceGuide _voice = VoiceGuide();
   final TollRates _tollRates = TollRates();
+  final HybridRoutingApi _hybridRouting = const HybridRoutingApi();
 
   // Peta
   mb.MapboxMap? _map;
@@ -1255,6 +1257,12 @@ class _NavigationScreenState extends State<NavigationScreen> {
 
   Future<void> _chooseRoute() async {
     final options = _routeOptions;
+    final origin = _myPos;
+    final destination = _destination;
+    final stop = _stop;
+    final hybridPoints = origin == null || destination == null
+        ? <LatLng>[]
+        : [origin, if (stop != null) stop.location, destination.location];
     final chosen = await showModalBottomSheet<NavRoute>(
       context: context,
       isScrollControlled: true,
@@ -1266,6 +1274,9 @@ class _NavigationScreenState extends State<NavigationScreen> {
         selected: _route,
         quotes: _tollQuotes,
         destinationName: _destination?.name,
+        compareOsm: hybridPoints.length >= 2
+            ? () => _hybridRouting.compare(hybridPoints)
+            : null,
       ),
     );
     if (!mounted || _routeOptions != options || _loadingRoute || _navigating) {
