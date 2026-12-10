@@ -93,7 +93,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(calls, 0);
     final button = find.byKey(const ValueKey('compare-osm-v8'));
-    await tester.ensureVisible(button);
+    await tester.scrollUntilVisible(button, 180);
+    await tester.pumpAndSettle();
     await tester.tap(button);
     await tester.pumpAndSettle();
     expect(calls, 1);
