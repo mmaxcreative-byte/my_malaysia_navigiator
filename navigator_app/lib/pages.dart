@@ -14,7 +14,7 @@ import 'v6_ui.dart';
 // Laman utama
 // ===========================================================================
 
-/// Kepala laman utama V8 Beta: logo, gradient dan siluet Kuala Lumpur.
+/// Kepala laman utama tanpa versi besar: logo, gradient dan siluet Kuala Lumpur.
 class HomeHeader extends StatelessWidget {
   const HomeHeader({super.key, this.compact = false});
 
@@ -58,16 +58,7 @@ class HomeHeader extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text.rich(
-                          TextSpan(children: [
-                            const TextSpan(text: 'My Malaysia\nNavigator '),
-                            TextSpan(
-                              text: 'V8 Beta',
-                              style: TextStyle(
-                                color: const Color(0xFFFFC83D),
-                                fontSize: compact ? 18 : 29,
-                              ),
-                            ),
-                          ]),
+                          const TextSpan(text: 'My Malaysia\nNavigator'),
                           maxLines: 2,
                           style: TextStyle(
                             color: Colors.white,
@@ -79,8 +70,19 @@ class HomeHeader extends StatelessWidget {
                             ],
                           ),
                         ),
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Text(
+                            'V9',
+                            style: TextStyle(
+                              color: const Color(0xFFEBD79D),
+                              fontSize: compact ? 9 : 10,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
                         if (!compact) ...[
-                          const SizedBox(height: 6),
+                          const SizedBox(height: 3),
                           const Text(
                             'Navigasi Pintar untuk Malaysia',
                             style: TextStyle(
