@@ -243,6 +243,8 @@ class _NavigationScreenState extends State<NavigationScreen> {
     try {
       await style.setStyleImportConfigProperty(
           'basemap', 'lightPreset', _night ? 'night' : 'day');
+      // Ketika memandu, bangunan 3D boleh dikekalkan tetapi lebih penting
+      // paparan jalan dan route overlay. Kawalan boleh dinyahaktif.
       await style.setStyleImportConfigProperty(
           'basemap', 'show3dObjects', _show3d);
       // Kekalkan nama jalan, nombor lebuh raya dan POI jelas pada
@@ -422,12 +424,15 @@ class _NavigationScreenState extends State<NavigationScreen> {
     // Letak titik pengguna di bahagian bawah supaya nampak jalan di hadapan.
     final padding = _landscape
         ? mb.MbxEdgeInsets(
-            top: _screen.height * 0.35,
+            top: _screen.height * 0.33,
             left: _panelWidth,
-            bottom: 0,
+            bottom: _screen.height * 0.10,
             right: 0)
         : mb.MbxEdgeInsets(
-            top: _screen.height * 0.40, left: 0, bottom: 0, right: 0);
+            top: _screen.height * 0.35,
+            left: 0,
+            bottom: _screen.height * 0.10,
+            right: 0);
     final zoom = DrivingCameraPolicy.zoom(
       speedKmh: _speedKmh,
       maneuverMeters: _distToManeuver,
