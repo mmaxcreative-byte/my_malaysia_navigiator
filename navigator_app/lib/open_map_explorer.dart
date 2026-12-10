@@ -1,0 +1,319 @@
+import 'dart:async';
+
+import 'package:maplibre_gl/maplibre_gl.dart' as ml;
+import 'package:material_ui/material_ui.dart';
+
+import 'hybrid_routing_api.dart';
+import 'models.dart';
+
+/// Paparan peta alternatif sebenar: MapLibre Native + OpenFreeMap + OSM.
+///
+/// Routing Mapbox tidak dilukis pada MapLibre kerana sekatan lesen data.
+/// Pengguna boleh meminta geometri OSRM secara berasingan. Navigasi suara,
+/// trafik dan tol masih menggunakan peta Mapbox sedia ada.
+class OpenMapExplorer extends StatefulWidget {
+  const OpenMapExplorer({
+    super.key,
+    required this.initialLocation,
+    this.destination,
+    this.via,
+  });
+
+  final LatLng initialLocation;
+  final PlaceResult? destination;
+  final LatLng? via;
+
+  @override
+  State<OpenMapExplorer> createState() => _OpenMapExplorerState();
+}
+
+class _OpenMapExplorerState extends State<OpenMapExplorer> {
+  ml.MapLibreMapController? _controller;
+  bool _styleLoaded = false;
+  bool _night = true;
+  bool _loading = false;
+  bool _hasOsmRoute = false;
+  String? _error;
+  List<LatLng>? _route;
+  final _osrm = const HybridRoutingApi();
+
+  static const _lightStyle = 'https://tiles.openfreemap.org/styles/liberty';
+  static const _darkStyle = 'https://tiles.openfreemap.org/styles/dark';
+
+  ml.LatLng _point(LatLng p) => ml.LatLng(p.lat, p.lng);
+
+  Future<void> _drawRoute() async {
+    final controller = _controller;
+    if (controller == null || !_styleLoaded) return;
+    try {
+      await controller.clearLines();
+      final route = _route;
+      if (route == null || route.length < 2) return;
+      final pts = route.map(_point).toList(growable: false);
+      // Garisan dari OSRM/OSM sahaja; tiada geometri Mapbox digunakan.
+      await controller.addLines([
+        ml.LineOptions(
+          geometry: pts,
+          lineColor: '#0A315B',
+          lineWidth: 15,
+          lineOpacity: 0.96,
+        ),
+        ml.LineOptions(
+          geometry: pts,
+          lineColor: '#18D9FA',
+          lineWidth: 9,
+          lineOpacity: 0.94,
+        ),
+        ml.LineOptions(
+          geometry: pts,
+          lineColor: '#B2FCFF',
+          lineWidth: 3,
+          lineOpacity: 0.9,
+        ),
+      ]);
+      await _fitPoints(route);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = 'Gagal melukis laluan pada peta OSM.');
+      }
+    }
+  }
+
+  Future<void> _fitPoints(List<LatLng> coords) async {
+    final controller = _controller;
+    if (controller == null || coords.isEmpty) return;
+    var minLat = coords.first.lat;
+    var maxLat = minLat;
+    var minLng = coords.first.lng;
+    var maxLng = minLng;
+    for (final p in coords) {
+      if (p.lat < minLat) minLat = p.lat;
+      if (p.lat > maxLat) maxLat = p.lat;
+      if (p.lng < minLng) minLng = p.lng;
+      if (p.lng > maxLng) maxLng = p.lng;
+    }
+    try {
+      await controller.animateCamera(
+        ml.CameraUpdate.newLatLngBounds(
+          ml.LatLngBounds(
+            southwest: ml.LatLng(minLat, minLng),
+            northeast: ml.LatLng(maxLat, maxLng),
+          ),
+          left: 45,
+          right: 45,
+          top: 160,
+          bottom: 170,
+        ),
+        duration: const Duration(milliseconds: 700),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _loadOsmRoute() async {
+    if (_loading || widget.destination == null) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final points = [
+        widget.initialLocation,
+        if (widget.via != null) widget.via!,
+        widget.destination!.location,
+      ];
+      final coords = await _osrm.routeGeometry(points);
+      if (!mounted) return;
+      setState(() {
+        _hasOsmRoute = true;
+        _route = coords;
+      });
+      await _drawRoute();
+    } on HybridRoutingException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = 'Gagal mendapatkan laluan OSM.');
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  void _toggleStyle() {
+    setState(() {
+      _night = !_night;
+      _styleLoaded = false;
+    });
+    // Tukar styleString mencetuskan pemuatan semula native style.
+    // MapLibre style loaded callback akan melukis semula laluan OSM.
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: ml.MapLibreMap(
+              styleString: _night ? _darkStyle : _lightStyle,
+              initialCameraPosition: ml.CameraPosition(
+                target: _point(widget.initialLocation),
+                zoom: 14.8,
+                tilt: 45,
+              ),
+              compassEnabled: false,
+              myLocationEnabled: true,
+              trackCameraPosition: true,
+              onMapCreated: (c) => _controller = c,
+              onStyleLoadedCallback: () {
+                _styleLoaded = true;
+                unawaited(_drawRoute());
+              },
+            ),
+          ),
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: SafeArea(
+              bottom: false,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: const Color(0xF2082449),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: const Color(0xFF36B6D5)),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 8, vertical: 8),
+                    child: Row(
+                      children: [
+                        IconButton(
+                          tooltip: 'Kembali',
+                          onPressed: () => Navigator.pop(context),
+                          icon: const Icon(Icons.arrow_back,
+                              color: Colors.white),
+                        ),
+                        const SizedBox(width: 4),
+                        const Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('My Malaysia Navigator',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w900,
+                                  )),
+                              Text('OpenFreeMap • OpenStreetMap • V9',
+                                  style: TextStyle(
+                                      color: Color(0xFF9DE6F2),
+                                      fontSize: 11)),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Tukar tema peta',
+                          onPressed: _toggleStyle,
+                          icon: Icon(_night
+                              ? Icons.light_mode_outlined
+                              : Icons.dark_mode_outlined,
+                              color: const Color(0xFF80ECF5)),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            left: 14,
+            right: 14,
+            bottom: 18,
+            child: SafeArea(
+              top: false,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: const Color(0xF4092548),
+                  borderRadius: BorderRadius.circular(19),
+                  border: Border.all(color: const Color(0xFF2EC7DA)),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (widget.destination != null)
+                        Text(
+                          widget.destination!.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      const SizedBox(height: 6),
+                      const Text(
+                        'Peta terbuka • Tidak memaparkan trafik langsung '
+                        'atau caj tol. Navigasi aktif menggunakan Mapbox.',
+                        style: TextStyle(
+                            color: Color(0xFFC9E7F1), fontSize: 12),
+                      ),
+                      if (_error != null) ...[
+                        const SizedBox(height: 8),
+                        Text(_error!,
+                            style: const TextStyle(
+                                color: Color(0xFFFFB6B6))),
+                      ],
+                      const SizedBox(height: 9),
+                      if (widget.destination != null)
+                        FilledButton.icon(
+                          key: const ValueKey('osm-map-route'),
+                          onPressed: _loading ? null : _loadOsmRoute,
+                          icon: _loading
+                              ? const SizedBox.square(
+                                  dimension: 17,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ))
+                              : const Icon(Icons.alt_route_rounded),
+                          label: Text(_hasOsmRoute
+                              ? 'Kemas kini laluan OSM'
+                              : 'Paparkan laluan OSM'),
+                        )
+                      else
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            await _controller?.animateCamera(
+                              ml.CameraUpdate.newLatLngZoom(
+                                  _point(widget.initialLocation), 15),
+                            );
+                          },
+                          icon: const Icon(Icons.my_location),
+                          label: const Text('Lokasi semasa'),
+                        ),
+                      const SizedBox(height: 4),
+                      const Text(
+                        '© OpenMapTiles • © OpenStreetMap contributors',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            color: Color(0xFFAAD0DF), fontSize: 10),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
