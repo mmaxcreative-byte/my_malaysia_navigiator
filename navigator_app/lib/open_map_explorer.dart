@@ -226,6 +226,7 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
         children: [
           Positioned.fill(
             child: ml.MapLibreMap(
+              key: ValueKey(_night ? 'openfree-dark' : 'openfree-liberty'),
               styleString: _night ? _darkStyle : _lightStyle,
               initialCameraPosition: ml.CameraPosition(
                 target: _point(widget.initialLocation),
