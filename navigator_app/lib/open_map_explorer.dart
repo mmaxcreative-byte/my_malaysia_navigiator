@@ -50,6 +50,39 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
 
   ml.LatLng _point(LatLng p) => ml.LatLng(p.lat, p.lng);
 
+  /// Bangunan OSM 3D lembut, hanya jika tileset OpenFreeMap mempunyai
+  /// lapisan buildings dan ketinggian yang direkodkan. Tidak mencipta
+  /// ketinggian rekaan bagi bangunan tanpa maklumat.
+  Future<void> _applyOptionalBuildings() async {
+    final controller = _controller;
+    if (controller == null || !_styleLoaded) return;
+    try {
+      await controller.addFillExtrusionLayer(
+        'openmaptiles',
+        'navigator-soft-buildings',
+        const ml.FillExtrusionLayerProperties(
+          fillExtrusionColor: '#284C67',
+          fillExtrusionOpacity: 0.48,
+          fillExtrusionBase: [
+            'coalesce',
+            ['to-number', ['get', 'render_min_height']],
+            0,
+          ],
+          fillExtrusionHeight: [
+            'coalesce',
+            ['to-number', ['get', 'render_height']],
+            0,
+          ],
+        ),
+        sourceLayer: 'building',
+        minzoom: 15,
+      );
+    } catch (_) {
+      // Skema style berbeza atau native MapLibre tidak menyokong lapisan.
+      // Peta 2D akan terus berfungsi tanpa 3D.
+    }
+  }
+
   Future<void> _drawRoute() async {
     final controller = _controller;
     if (controller == null || !_styleLoaded) return;
@@ -239,7 +272,10 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
               onMapCreated: (c) => _controller = c,
               onStyleLoadedCallback: () {
                 _styleLoaded = true;
-                unawaited(_drawRoute());
+                unawaited(() async {
+                  await _applyOptionalBuildings();
+                  await _drawRoute();
+                }());
               },
             ),
           ),
