@@ -12,6 +12,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import 'alerts_api.dart';
 import 'app_theme.dart';
 import 'config.dart';
+import 'driving_camera.dart';
 import 'geo_utils.dart';
 import 'hybrid_routing_api.dart';
 import 'instructions_ms.dart';
@@ -427,13 +428,21 @@ class _NavigationScreenState extends State<NavigationScreen> {
             right: 0)
         : mb.MbxEdgeInsets(
             top: _screen.height * 0.40, left: 0, bottom: 0, right: 0);
-    final baseZoom = _speedKmh > 80 ? 15.5 : (_speedKmh > 50 ? 16.3 : 17.0);
+    final zoom = DrivingCameraPolicy.zoom(
+      speedKmh: _speedKmh,
+      maneuverMeters: _distToManeuver,
+      userOffset: _navigationView.zoomOffset,
+    );
+    final pitch = DrivingCameraPolicy.pitch(
+      show3d: _show3d,
+      maneuverMeters: _distToManeuver,
+    );
     try {
       await map.easeTo(
         mb.CameraOptions(
           center: _pt(pos),
-          zoom: baseZoom + _navigationView.zoomOffset,
-          pitch: _show3d ? 60 : 0,
+          zoom: zoom,
+          pitch: pitch,
           bearing: _heading,
           padding: padding,
         ),
