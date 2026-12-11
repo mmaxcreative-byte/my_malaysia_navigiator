@@ -40,5 +40,9 @@ jobs:
             echo "No new places to commit"
           else
             git commit -m "Bundle verified Overture Malaysia city POIs"
-            git push origin HEAD:${{ github.ref_name }}
+            # The branch may have received additional code commits while
+            # Overture's remote download was running.
+            git fetch origin "${{ github.ref_name }}"
+            git rebase "origin/${{ github.ref_name }}"
+            git push origin "HEAD:${{ github.ref_name }}"
           fi
