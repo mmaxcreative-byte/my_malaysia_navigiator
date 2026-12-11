@@ -1,4 +1,8 @@
 import 'dart:async';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:geolocator/geolocator.dart' as geo;
 
 import 'package:maplibre_gl/maplibre_gl.dart' as ml;
 import 'package:material_ui/material_ui.dart';
@@ -19,11 +23,14 @@ class OpenMapExplorer extends StatefulWidget {
     required this.initialLocation,
     this.destination,
     this.via,
+    this.hasLiveLocation = true,
   });
 
   final LatLng initialLocation;
   final PlaceResult? destination;
   final LatLng? via;
+  /// False if caller only supplied a default map center without a GPS fix.
+  final bool hasLiveLocation;
 
   @override
   State<OpenMapExplorer> createState() => _OpenMapExplorerState();
@@ -31,6 +38,10 @@ class OpenMapExplorer extends StatefulWidget {
 
 class _OpenMapExplorerState extends State<OpenMapExplorer> {
   ml.MapLibreMapController? _controller;
+  ml.Symbol? _locationArrow;
+  geo.Position? _lastPosition;
+  StreamSubscription<geo.Position>? _locationSubscription;
+  bool _locationPermissionGranted = false;
   bool _styleLoaded = false;
   bool _night = true;
   bool _loading = false;
@@ -39,7 +50,7 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
   List<LatLng>? _route;
   final _osrm = const HybridRoutingApi();
   final _valhalla = const ValhallaEstimateApi();
-  final _tomtom = const TomTomTrafficApi();
+  TomTomTrafficApi _tomtom = const TomTomTrafficApi();
   HybridRouteEstimate? _valhallaEstimate;
   int? _tomtomCount;
   int? _overtureCount;
@@ -49,6 +60,130 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
   static const _darkStyle = 'https://tiles.openfreemap.org/styles/dark';
 
   ml.LatLng _point(LatLng p) => ml.LatLng(p.lat, p.lng);
+
+  // A proper direction arrow replaces the native blue location circle.
+  // PNG is rasterized locally; no third-party icon assets or fake GPS points.
+  Future<Uint8List> _arrowPng() async {
+    const dimension = 96.0;
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder);
+    final center = ui.Offset(dimension / 2, dimension / 2);
+    canvas.drawCircle(
+      center, 37,
+      ui.Paint()..color = const ui.Color(0x4400C7FF),
+    );
+    final path = ui.Path()
+      ..moveTo(48, 7)
+      ..lineTo(75, 82)
+      ..lineTo(48, 67)
+      ..lineTo(21, 82)
+      ..close();
+    canvas.drawShadow(path, const ui.Color(0xFF00315A), 7, false);
+    canvas.drawPath(path,
+      ui.Paint()
+        ..color = const ui.Color(0xFFF3FCFF)
+        ..style = ui.PaintingStyle.stroke
+        ..strokeWidth = 5
+        ..strokeJoin = ui.StrokeJoin.round,
+    );
+    canvas.drawPath(path,
+      ui.Paint()..color = const ui.Color(0xFF11BFF1),
+    );
+    final image = await recorder.endRecording().toImage(96, 96);
+    try {
+      final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+      if (bytes == null) throw StateError('PNG arrow unavailable');
+      return bytes.buffer.asUint8List();
+    } finally {
+      image.dispose();
+    }
+  }
+
+  double _bearingDegrees() {
+    final p = _lastPosition;
+    if (p == null || !p.heading.isFinite || p.heading < 0 ||
+        p.heading >= 360 || p.speed < 0.8) {
+      // When stationary, don't pretend the heading is known.
+      return 0;
+    }
+    return p.heading;
+  }
+
+  Future<void> _installLocationArrow() async {
+    final controller = _controller;
+    if (!widget.hasLiveLocation || !_locationPermissionGranted ||
+        controller == null || !_styleLoaded) return;
+    try {
+      await controller.addImage(
+        'navigator-direction-arrow',
+        await _arrowPng(),
+        false,
+        2.0,
+      );
+      final position = _lastPosition;
+      final location = position == null
+          ? widget.initialLocation
+          : LatLng(position.latitude, position.longitude);
+      _locationArrow = await controller.addSymbol(ml.SymbolOptions(
+        geometry: _point(location),
+        iconImage: 'navigator-direction-arrow',
+        iconSize: 0.74,
+        iconRotate: _bearingDegrees(),
+        iconAllowOverlap: true,
+        iconIgnorePlacement: true,
+      ));
+    } catch (_) {
+      // Keep the map operational even if the native symbol layer fails.
+    }
+  }
+
+  Future<void> _onGpsUpdate(geo.Position position) async {
+    if (!position.latitude.isFinite || !position.longitude.isFinite ||
+        position.accuracy > 80 || position.latitude.abs() > 90 ||
+        position.longitude.abs() > 180) return;
+    _lastPosition = position;
+    final controller = _controller;
+    final symbol = _locationArrow;
+    if (controller == null || symbol == null || !_styleLoaded) return;
+    try {
+      await controller.updateSymbol(symbol, ml.SymbolOptions(
+        geometry: ml.LatLng(position.latitude, position.longitude),
+        iconRotate: _bearingDegrees(),
+      ));
+    } catch (_) {}
+  }
+
+  Future<void> _startLocationUpdates() async {
+    if (!widget.hasLiveLocation) return;
+    try {
+      final permission = await geo.Geolocator.checkPermission();
+      if (permission != geo.LocationPermission.always &&
+          permission != geo.LocationPermission.whileInUse) {
+        return;
+      }
+      _locationPermissionGranted = true;
+      if (_styleLoaded) await _installLocationArrow();
+      _locationSubscription = geo.Geolocator.getPositionStream(
+        locationSettings: const geo.LocationSettings(
+          accuracy: geo.LocationAccuracy.high,
+          distanceFilter: 5,
+        ),
+      ).listen((p) { unawaited(_onGpsUpdate(p)); },
+        onError: (Object _) {});
+    } catch (_) {}
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_startLocationUpdates());
+  }
+
+  @override
+  void dispose() {
+    _locationSubscription?.cancel();
+    super.dispose();
+  }
 
   /// Bangunan OSM 3D lembut, hanya jika tileset OpenFreeMap mempunyai
   /// lapisan buildings dan ketinggian yang direkodkan. Tidak mencipta
@@ -247,6 +382,7 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
     setState(() {
       _night = !_night;
       _styleLoaded = false;
+      _locationArrow = null;
     });
     // Tukar styleString mencetuskan pemuatan semula native style.
     // MapLibre style loaded callback akan melukis semula laluan OSM.
@@ -267,12 +403,15 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
                 tilt: 45,
               ),
               compassEnabled: false,
-              myLocationEnabled: true,
+              myLocationEnabled: false,
+              symbolPlacementTransitionsEnabled: false,
               trackCameraPosition: true,
               onMapCreated: (c) => _controller = c,
               onStyleLoadedCallback: () {
                 _styleLoaded = true;
+                _locationArrow = null;
                 unawaited(() async {
+                  await _installLocationArrow();
                   await _applyOptionalBuildings();
                   await _drawRoute();
                 }());
