@@ -5,8 +5,8 @@ import 'package:navigator_app/models.dart';
 import 'package:navigator_app/overture_places.dart';
 
 void main() {
-  testWidgets('Real Overture POIs are packaged inside the Android app',
-      (tester) async {
+  test('Real Overture POIs are packaged inside the Android app', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
     final places = await const OverturePlaces().load();
     expect(places.length, greaterThan(1000));
     expect(places.first.name.trim(), isNotEmpty);
