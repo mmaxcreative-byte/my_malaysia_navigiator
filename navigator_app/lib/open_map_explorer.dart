@@ -363,6 +363,51 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
     }
   }
 
+  Future<void> _setTomTomKey() async {
+    final controller = TextEditingController();
+    final newKey = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Sambungkan TomTom Traffic'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Masukkan API key TomTom milik anda. Kunci hanya digunakan '
+              'untuk sesi ini, tidak disimpan pada peranti atau GitHub.',
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: controller,
+              obscureText: true,
+              autocorrect: false,
+              enableSuggestions: false,
+              decoration: const InputDecoration(
+                border: OutlineInputBorder(),
+                labelText: 'TomTom API key',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx),
+              child: const Text('Batal')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
+            child: const Text('Sambung'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (!mounted || newKey == null || newKey.trim().isEmpty) return;
+    setState(() {
+      _tomtom = TomTomTrafficApi(runtimeKey: newKey.trim());
+      _tomtomCount = null;
+      _error = null;
+    });
+  }
+
   Future<void> _loadTomTom() async {
     if (_loading || !_tomtom.configured) return;
     setState(() { _loading = true; _error = null; });
@@ -583,12 +628,26 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
                           style: const TextStyle(
                               color: Color(0xFF9BFFF0), fontSize: 12),
                         ),
-                      if (_tomtom.configured)
+                      if (!_tomtom.configured)
+                        OutlinedButton.icon(
+                          onPressed: _setTomTomKey,
+                          icon: const Icon(Icons.key_rounded),
+                          label: const Text('Sambungkan TomTom (API key)'),
+                        )
+                      else ...[
                         OutlinedButton.icon(
                           onPressed: _loading ? null : _loadTomTom,
                           icon: const Icon(Icons.traffic_rounded),
                           label: const Text('Semak insiden TomTom'),
                         ),
+                        TextButton(
+                          onPressed: () => setState(() {
+                            _tomtom = const TomTomTrafficApi();
+                            _tomtomCount = null;
+                          }),
+                          child: const Text('Putuskan sambungan TomTom'),
+                        ),
+                      ],
                       if (_tomtomCount != null)
                         Text(
                           'TomTom: $_tomtomCount insiden dalam lingkungan '
