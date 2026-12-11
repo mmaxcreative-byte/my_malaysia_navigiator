@@ -104,10 +104,14 @@ class ValhallaEstimateApi {
 /// TomTom incident counts: panggil secara manual sahaja, dan hanya apabila
 /// kunci berlesen dibekalkan. Tiada panggilan ketika key kosong.
 class TomTomTrafficApi {
-  const TomTomTrafficApi();
+  const TomTomTrafficApi({this.runtimeKey});
 
+  /// Optional key entered in-app; not persisted or logged by the app.
+  final String? runtimeKey;
   static const key = String.fromEnvironment('TOMTOM_API_KEY');
-  bool get configured => key.trim().isNotEmpty;
+  String get effectiveKey => runtimeKey?.trim().isNotEmpty == true
+      ? runtimeKey!.trim() : key;
+  bool get configured => effectiveKey.trim().isNotEmpty;
 
   static Uri buildUri(LatLng center, String apiKey) {
     if (!center.lat.isFinite || !center.lng.isFinite ||
@@ -145,7 +149,7 @@ class TomTomTrafficApi {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 8);
     try {
-      final req = await client.getUrl(buildUri(center, key))
+      final req = await client.getUrl(buildUri(center, effectiveKey))
           .timeout(const Duration(seconds: 10));
       final res = await req.close().timeout(const Duration(seconds: 12));
       if (res.statusCode != 200) {
