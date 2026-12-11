@@ -129,8 +129,6 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
         iconImage: 'navigator-direction-arrow',
         iconSize: 0.74,
         iconRotate: _bearingDegrees(),
-        iconAllowOverlap: true,
-        iconIgnorePlacement: true,
       ));
     } catch (_) {
       // Keep the map operational even if the native symbol layer fails.
