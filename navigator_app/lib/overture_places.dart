@@ -15,7 +15,7 @@ class OverturePlace {
 class OverturePlaces {
   const OverturePlaces();
 
-  static List<OverturePlace> parse(String geojson, {int maxItems = 2000}) {
+  static List<OverturePlace> parse(String geojson, {int maxItems = 6000}) {
     final value = jsonDecode(geojson);
     if (value is! Map || value['type'] != 'FeatureCollection' ||
         value['features'] is! List) {
