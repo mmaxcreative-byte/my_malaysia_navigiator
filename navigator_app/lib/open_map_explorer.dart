@@ -598,6 +598,10 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
                         )
                       else
                         OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFFE4F8FF),
+                            side: const BorderSide(color: Color(0xFF52B5D4)),
+                          ),
                           onPressed: () async {
                             await _controller?.animateCamera(
                               ml.CameraUpdate.newLatLngZoom(
@@ -610,6 +614,10 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
                       if (widget.destination != null) ...[
                         const SizedBox(height: 6),
                         OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFFE4F8FF),
+                            side: const BorderSide(color: Color(0xFF52B5D4)),
+                          ),
                           onPressed: _loading ? null : _loadValhalla,
                           icon: const Icon(Icons.route_rounded),
                           label: const Text('Bandingkan ETA Valhalla'),
@@ -627,6 +635,10 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
                         ),
                       const SizedBox(height: 5),
                       OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFFE4F8FF),
+                            side: const BorderSide(color: Color(0xFF52B5D4)),
+                          ),
                         key: const ValueKey('load-overture'),
                         onPressed: _loading ? null : _loadOverture,
                         icon: const Icon(Icons.place_outlined),
@@ -643,12 +655,20 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
                         ),
                       if (!_tomtom.configured)
                         OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFFE4F8FF),
+                            side: const BorderSide(color: Color(0xFF52B5D4)),
+                          ),
                           onPressed: _setTomTomKey,
                           icon: const Icon(Icons.key_rounded),
                           label: const Text('Sambungkan TomTom (API key)'),
                         )
                       else ...[
                         OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFFE4F8FF),
+                            side: const BorderSide(color: Color(0xFF52B5D4)),
+                          ),
                           onPressed: _loading ? null : _loadTomTom,
                           icon: const Icon(Icons.traffic_rounded),
                           label: const Text('Semak insiden TomTom'),
