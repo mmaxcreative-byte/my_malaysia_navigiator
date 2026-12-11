@@ -323,9 +323,17 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
         throw const FormatException('Peta belum sedia.');
       }
       await controller.clearCircles();
-      if (places.isNotEmpty) {
+      final center = _lastPosition == null
+          ? widget.initialLocation
+          : LatLng(_lastPosition!.latitude, _lastPosition!.longitude);
+      // Don't paint thousands of POIs across Malaysia in one screen.
+      final nearby = places.where((p) =>
+          (p.location.lat - center.lat).abs() < 0.20 &&
+          (p.location.lng - center.lng).abs() < 0.20
+        ).take(350).toList(growable: false);
+      if (nearby.isNotEmpty) {
         await controller.addCircles([
-          for (final place in places)
+          for (final place in nearby)
             ml.CircleOptions(
               geometry: _point(place.location),
               circleRadius: 4.5,
@@ -335,7 +343,7 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
             ),
         ]);
       }
-      if (mounted) setState(() => _overtureCount = places.length);
+      if (mounted) setState(() => _overtureCount = nearby.length);
     } catch (_) {
       if (mounted) {
         setState(() => _error =
@@ -622,9 +630,9 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
                       if (_overtureCount != null)
                         Text(
                           _overtureCount == 0
-                              ? 'Tiada POI Overture dibundel. '
-                                'Eksport data Malaysia dahulu.'
-                              : 'Overture: $_overtureCount POI sebenar dimuatkan',
+                              ? 'Tiada POI Overture dalam cache berhampiran. '
+                                'Liputan cache masih terhad.'
+                              : 'Overture: $_overtureCount POI berhampiran dipaparkan',
                           style: const TextStyle(
                               color: Color(0xFF9BFFF0), fontSize: 12),
                         ),
