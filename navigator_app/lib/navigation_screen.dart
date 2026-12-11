@@ -17,6 +17,7 @@ import 'geo_utils.dart';
 import 'hybrid_routing_api.dart';
 import 'instructions_ms.dart';
 import 'mapbox_api.dart';
+import 'open_map_explorer.dart';
 import 'models.dart';
 import 'pages.dart';
 import 'puck.dart';
@@ -365,6 +366,11 @@ class _NavigationScreenState extends State<NavigationScreen> {
     _map = map;
     try {
       _lineManager = await map.annotations.createPolylineAnnotationManager();
+      // Mapbox Standard: polyline laluan dahulu terlindung oleh bangunan 3D.
+      // 1.0 memastikan segmen yang di-occlude kekal jelas (bukannya 0 default).
+      // Ini memperbaiki masalah garisan biru gelap dalam screenshot sebenar.
+      await _lineManager?.setLineOcclusionOpacity(1.0);
+      await _lineManager?.setLineEmissiveStrength(1.4);
       _fuelManager = await map.annotations.createCircleAnnotationManager();
       _stopManager = await map.annotations.createCircleAnnotationManager();
       _signalManager = await map.annotations.createPointAnnotationManager();
@@ -386,6 +392,12 @@ class _NavigationScreenState extends State<NavigationScreen> {
   /// Dipanggil setiap kali gaya peta siap dimuatkan (termasuk tukar tema).
   Future<void> _onStyleLoaded() async {
     await _applyMapLook();
+    try {
+      await _lineManager?.setLineOcclusionOpacity(1.0);
+      await _lineManager?.setLineEmissiveStrength(1.4);
+    } catch (_) {
+      // Sesetengah gaya/versi SDK mungkin tidak menyokong efek tersebut.
+    }
     await _enablePuck();
     await _refreshRouteDrawing();
     await _drawMarkers();
@@ -1927,9 +1939,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
           ),
           onPressed: () {
             _searchFocus.unfocus();
-            setState(() => _showMap = true);
-            final pos = _myPos;
-            if (pos != null) _flyTo(pos, zoom: 15);
+            unawaited(_openOpenMap());
           },
           icon: const Icon(Icons.explore_rounded, size: 23),
           label: const Text('Terokai peta',
@@ -1945,9 +1955,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
           },
           onMap: () {
             _searchFocus.unfocus();
-            setState(() => _showMap = true);
-            final pos = _myPos;
-            if (pos != null) unawaited(_flyTo(pos, zoom: 15));
+            unawaited(_openOpenMap());
           },
           onTrips: _openRouteChoices,
           onSettings: _openSettings,
@@ -2003,6 +2011,11 @@ class _NavigationScreenState extends State<NavigationScreen> {
             onPressed: () => setState(() => _showMap = false),
           ),
         MapRoundButton(
+          tooltip: 'Peta terbuka OpenFreeMap',
+          icon: Icons.public_rounded,
+          onPressed: _openOpenMap,
+        ),
+        MapRoundButton(
           tooltip: 'Tetapan peta',
           icon: switch (_themePref) {
             ThemePref.auto => Icons.brightness_auto,
@@ -2053,6 +2066,26 @@ class _NavigationScreenState extends State<NavigationScreen> {
     if (_navigating) unawaited(_followCamera());
   }
 
+  /// Peta OpenFreeMap/MapLibre sebenar yang berasingan daripada Mapbox.
+  /// Hanya OSRM digunakan untuk geometri laluan pada peta terbuka.
+  Future<void> _openOpenMap() async {
+    if (_navigating) {
+      _toast('Untuk keselamatan, berhenti navigasi dahulu sebelum membandingkan peta.');
+      return;
+    }
+    final pos = _myPos;
+    if (!mounted) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => OpenMapExplorer(
+          initialLocation: pos ?? const LatLng(kDefaultLat, kDefaultLng),
+          destination: pos == null ? null : _destination,
+          via: _stop?.location,
+        ),
+      ),
+    );
+  }
+
   /// Tetapan peta dan pandangan semasa navigasi.
   Future<void> _openSettings() async {
     await showModalBottomSheet<void>(
@@ -2067,6 +2100,33 @@ class _NavigationScreenState extends State<NavigationScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text('Tetapan', style: Theme.of(ctx).textTheme.titleLarge),
+                const SizedBox(height: 12),
+                const Row(
+                  children: [
+                    Text('Enjin peta',
+                        style: TextStyle(fontWeight: FontWeight.w800)),
+                    SizedBox(width: 8),
+                    Text('V9',
+                        style: TextStyle(
+                            fontSize: 10,
+                            color: Color(0xFF6BA9BC))),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Mapbox untuk navigasi aktif. MapLibre + OpenFreeMap '
+                  'untuk melihat peta OSM dan membandingkan laluan OSRM.',
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  key: const ValueKey('open-maplibre'),
+                  onPressed: _navigating ? null : () {
+                    Navigator.pop(ctx);
+                    unawaited(_openOpenMap());
+                  },
+                  icon: const Icon(Icons.public_rounded),
+                  label: const Text('Buka peta MapLibre + OpenFreeMap'),
+                ),
                 const SizedBox(height: 12),
                 const Text('Tema peta'),
                 const SizedBox(height: 6),

@@ -94,6 +94,77 @@ class HybridRoutingApi {
     );
   }
 
+
+  /// Geometri laluan OSM untuk paparan MapLibre sahaja. Jangan gunakan
+  /// respons Mapbox Directions pada peta bukan Mapbox.
+  Future<List<LatLng>> routeGeometry(List<LatLng> points) async {
+    final original = buildUri(points);
+    final query = Map<String, String>.from(original.queryParameters)
+      ..['overview'] = 'full'
+      ..['geometries'] = 'geojson';
+    final uri = original.replace(queryParameters: query);
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 8);
+    try {
+      final request = await client.getUrl(uri)
+          .timeout(const Duration(seconds: 10));
+      request.headers.set(HttpHeaders.userAgentHeader,
+          'MyMalaysiaNavigator/9 personal OSM route preview');
+      final response = await request.close()
+          .timeout(const Duration(seconds: 12));
+      if (response.statusCode != HttpStatus.ok) {
+        throw const HybridRoutingException('Pelayan OSRM tidak tersedia.');
+      }
+      final body = await response.transform(utf8.decoder).join()
+          .timeout(const Duration(seconds: 12));
+      if (body.length > 2500000) {
+        throw const HybridRoutingException('Respons OSRM terlalu besar.');
+      }
+      final decoded = jsonDecode(body);
+      if (decoded is! Map<String, dynamic>) {
+        throw const HybridRoutingException('Respons OSRM tidak sah.');
+      }
+      return parseGeometry(decoded);
+    } on HybridRoutingException {
+      rethrow;
+    } on TimeoutException {
+      throw const HybridRoutingException('OSRM tidak memberi respons.');
+    } catch (_) {
+      throw const HybridRoutingException(
+          'Gagal memuatkan laluan OSM. Cuba Mapbox untuk navigasi.');
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  static List<LatLng> parseGeometry(Map<String, dynamic> json) {
+    if (json['code'] != 'Ok' || json['routes'] is! List ||
+        (json['routes'] as List).isEmpty) {
+      throw const HybridRoutingException('Tiada laluan OSM ditemukan.');
+    }
+    final first = (json['routes'] as List).first;
+    if (first is! Map || first['geometry'] is! Map ||
+        first['geometry']['coordinates'] is! List) {
+      throw const HybridRoutingException('Geometri laluan tidak lengkap.');
+    }
+    final coords = first['geometry']['coordinates'] as List;
+    if (coords.length < 2 || coords.length > 50000) {
+      throw const HybridRoutingException('Panjang geometri tidak sah.');
+    }
+    return coords.map((pair) {
+      if (pair is! List || pair.length < 2 ||
+          pair[0] is! num || pair[1] is! num) {
+        throw const HybridRoutingException('Koordinat OSM tidak sah.');
+      }
+      final lng = (pair[0] as num).toDouble();
+      final lat = (pair[1] as num).toDouble();
+      if (!lat.isFinite || !lng.isFinite || lat.abs() > 90 || lng.abs() > 180) {
+        throw const HybridRoutingException('Koordinat OSM di luar julat.');
+      }
+      return LatLng(lat, lng);
+    }).toList(growable: false);
+  }
+
   Future<HybridRouteEstimate> compare(List<LatLng> points) async {
     final uri = buildUri(points);
     final client = HttpClient()
