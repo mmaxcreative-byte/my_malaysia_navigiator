@@ -22,6 +22,7 @@ class OverturePlaces {
       throw const FormatException('Format Overture bukan GeoJSON.');
     }
     final results = <OverturePlace>[];
+    if (maxItems < 1) return results;
     for (final feature in value['features'] as List) {
       if (feature is! Map) continue;
       final geometry = feature['geometry'];
@@ -40,7 +41,10 @@ class OverturePlaces {
           lng.abs() > 180 || lat.abs() > 90) {
         continue;
       }
-      final name = properties['name'];
+      // Overture Maps 2026 names.primary (the older local exports used name).
+      final names = properties['names'];
+      final name = properties['name'] ??
+          (names is Map ? names['primary'] : null);
       if (name is! String || name.trim().isEmpty) continue;
       results.add(OverturePlace(
           name: name.trim(), location: LatLng(lat, lng)));
