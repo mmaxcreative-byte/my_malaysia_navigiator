@@ -81,5 +81,25 @@ void main() {
     expect(places.single.name, 'Contoh A');
     expect(OverturePlaces.parse('{"type":"FeatureCollection","features":[]}'),
         isEmpty);
+
+    // Official 2026 Overture schema has names.primary, not always name.
+    final actualSchema = OverturePlaces.parse('''
+      {"type":"FeatureCollection","features":[
+        {"type":"Feature","properties":{"names":{"primary":"Bank Overture"}},
+         "geometry":{"type":"Point","coordinates":[101.6,3.1]}}
+      ]}
+    ''');
+    expect(actualSchema.single.name, 'Bank Overture');
+    expect(OverturePlaces.parse('{"type":"FeatureCollection","features":[]}',
+      maxItems: 0), isEmpty);
+  });
+
+  test('TomTom supports session-only API key, no secret bundled', () {
+    const api = TomTomTrafficApi(runtimeKey: 'test-session-key');
+    expect(api.configured, isTrue);
+    expect(api.effectiveKey, 'test-session-key');
+    expect(TomTomTrafficApi.buildUri(
+      const LatLng(3.15, 101.74), api.effectiveKey,
+    ).queryParameters['key'], 'test-session-key');
   });
 }
