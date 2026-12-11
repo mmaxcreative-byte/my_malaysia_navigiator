@@ -39,6 +39,7 @@ class OpenMapExplorer extends StatefulWidget {
 class _OpenMapExplorerState extends State<OpenMapExplorer> {
   ml.MapLibreMapController? _controller;
   ml.Symbol? _locationArrow;
+  bool _installingLocationArrow = false;
   geo.Position? _lastPosition;
   StreamSubscription<geo.Position>? _locationSubscription;
   bool _locationPermissionGranted = false;
@@ -112,7 +113,9 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
   Future<void> _installLocationArrow() async {
     final controller = _controller;
     if (!widget.hasLiveLocation || !_locationPermissionGranted ||
-        controller == null || !_styleLoaded) return;
+        controller == null || !_styleLoaded || _installingLocationArrow ||
+        _locationArrow != null) return;
+    _installingLocationArrow = true;
     try {
       await controller.addImage(
         'navigator-direction-arrow',
@@ -127,11 +130,13 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
       _locationArrow = await controller.addSymbol(ml.SymbolOptions(
         geometry: _point(location),
         iconImage: 'navigator-direction-arrow',
-        iconSize: 0.74,
+        iconSize: 1.05,
         iconRotate: _bearingDegrees(),
       ));
     } catch (_) {
       // Keep the map operational even if the native symbol layer fails.
+    } finally {
+      _installingLocationArrow = false;
     }
   }
 
@@ -462,9 +467,9 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
                 _styleLoaded = true;
                 _locationArrow = null;
                 unawaited(() async {
-                  await _installLocationArrow();
                   await _applyOptionalBuildings();
                   await _drawRoute();
+                  await _installLocationArrow();
                 }());
               },
             ),
