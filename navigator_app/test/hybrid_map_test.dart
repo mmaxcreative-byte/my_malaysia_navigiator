@@ -5,6 +5,17 @@ import 'package:navigator_app/models.dart';
 import 'package:navigator_app/overture_places.dart';
 
 void main() {
+  testWidgets('Real Overture POIs are packaged inside the Android app',
+      (tester) async {
+    final places = await const OverturePlaces().load();
+    expect(places.length, greaterThan(1000));
+    expect(places.first.name.trim(), isNotEmpty);
+    expect(places.every((p) => p.location.lat >= 0.8 &&
+        p.location.lat <= 7.7 &&
+        p.location.lng >= 99 &&
+        p.location.lng <= 119.6), isTrue);
+  });
+
   test('OSRM route geometry must be GeoJSON and real coordinates', () {
     final pts = HybridRoutingApi.parseGeometry({
       'code': 'Ok',
