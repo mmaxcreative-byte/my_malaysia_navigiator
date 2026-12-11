@@ -2079,6 +2079,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
       MaterialPageRoute(
         builder: (_) => OpenMapExplorer(
           initialLocation: pos ?? const LatLng(kDefaultLat, kDefaultLng),
+          hasLiveLocation: pos != null,
           destination: pos == null ? null : _destination,
           via: _stop?.location,
         ),

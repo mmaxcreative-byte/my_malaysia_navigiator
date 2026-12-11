@@ -1,4 +1,8 @@
 import 'dart:async';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:geolocator/geolocator.dart' as geo;
 
 import 'package:maplibre_gl/maplibre_gl.dart' as ml;
 import 'package:material_ui/material_ui.dart';
@@ -19,11 +23,14 @@ class OpenMapExplorer extends StatefulWidget {
     required this.initialLocation,
     this.destination,
     this.via,
+    this.hasLiveLocation = true,
   });
 
   final LatLng initialLocation;
   final PlaceResult? destination;
   final LatLng? via;
+  /// False if caller only supplied a default map center without a GPS fix.
+  final bool hasLiveLocation;
 
   @override
   State<OpenMapExplorer> createState() => _OpenMapExplorerState();
@@ -31,6 +38,11 @@ class OpenMapExplorer extends StatefulWidget {
 
 class _OpenMapExplorerState extends State<OpenMapExplorer> {
   ml.MapLibreMapController? _controller;
+  ml.Symbol? _locationArrow;
+  bool _installingLocationArrow = false;
+  geo.Position? _lastPosition;
+  StreamSubscription<geo.Position>? _locationSubscription;
+  bool _locationPermissionGranted = false;
   bool _styleLoaded = false;
   bool _night = true;
   bool _loading = false;
@@ -39,7 +51,7 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
   List<LatLng>? _route;
   final _osrm = const HybridRoutingApi();
   final _valhalla = const ValhallaEstimateApi();
-  final _tomtom = const TomTomTrafficApi();
+  TomTomTrafficApi _tomtom = const TomTomTrafficApi();
   HybridRouteEstimate? _valhallaEstimate;
   int? _tomtomCount;
   int? _overtureCount;
@@ -49,6 +61,132 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
   static const _darkStyle = 'https://tiles.openfreemap.org/styles/dark';
 
   ml.LatLng _point(LatLng p) => ml.LatLng(p.lat, p.lng);
+
+  // A proper direction arrow replaces the native blue location circle.
+  // PNG is rasterized locally; no third-party icon assets or fake GPS points.
+  Future<Uint8List> _arrowPng() async {
+    const dimension = 96.0;
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder);
+    final center = ui.Offset(dimension / 2, dimension / 2);
+    canvas.drawCircle(
+      center, 37,
+      ui.Paint()..color = const ui.Color(0x4400C7FF),
+    );
+    final path = ui.Path()
+      ..moveTo(48, 7)
+      ..lineTo(75, 82)
+      ..lineTo(48, 67)
+      ..lineTo(21, 82)
+      ..close();
+    canvas.drawShadow(path, const ui.Color(0xFF00315A), 7, false);
+    canvas.drawPath(path,
+      ui.Paint()
+        ..color = const ui.Color(0xFFF3FCFF)
+        ..style = ui.PaintingStyle.stroke
+        ..strokeWidth = 5
+        ..strokeJoin = ui.StrokeJoin.round,
+    );
+    canvas.drawPath(path,
+      ui.Paint()..color = const ui.Color(0xFF11BFF1),
+    );
+    final image = await recorder.endRecording().toImage(96, 96);
+    try {
+      final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+      if (bytes == null) throw StateError('PNG arrow unavailable');
+      return bytes.buffer.asUint8List();
+    } finally {
+      image.dispose();
+    }
+  }
+
+  double _bearingDegrees() {
+    final p = _lastPosition;
+    if (p == null || !p.heading.isFinite || p.heading < 0 ||
+        p.heading >= 360 || p.speed < 0.8) {
+      // When stationary, don't pretend the heading is known.
+      return 0;
+    }
+    return p.heading;
+  }
+
+  Future<void> _installLocationArrow() async {
+    final controller = _controller;
+    if (!widget.hasLiveLocation || !_locationPermissionGranted ||
+        controller == null || !_styleLoaded || _installingLocationArrow ||
+        _locationArrow != null) return;
+    _installingLocationArrow = true;
+    try {
+      await controller.addImage(
+        'navigator-direction-arrow',
+        await _arrowPng(),
+        false,
+        2.0,
+      );
+      final position = _lastPosition;
+      final location = position == null
+          ? widget.initialLocation
+          : LatLng(position.latitude, position.longitude);
+      _locationArrow = await controller.addSymbol(ml.SymbolOptions(
+        geometry: _point(location),
+        iconImage: 'navigator-direction-arrow',
+        iconSize: 1.05,
+        iconRotate: _bearingDegrees(),
+      ));
+    } catch (_) {
+      // Keep the map operational even if the native symbol layer fails.
+    } finally {
+      _installingLocationArrow = false;
+    }
+  }
+
+  Future<void> _onGpsUpdate(geo.Position position) async {
+    if (!position.latitude.isFinite || !position.longitude.isFinite ||
+        position.accuracy > 80 || position.latitude.abs() > 90 ||
+        position.longitude.abs() > 180) return;
+    _lastPosition = position;
+    final controller = _controller;
+    final symbol = _locationArrow;
+    if (controller == null || symbol == null || !_styleLoaded) return;
+    try {
+      await controller.updateSymbol(symbol, ml.SymbolOptions(
+        geometry: ml.LatLng(position.latitude, position.longitude),
+        iconRotate: _bearingDegrees(),
+      ));
+    } catch (_) {}
+  }
+
+  Future<void> _startLocationUpdates() async {
+    if (!widget.hasLiveLocation) return;
+    try {
+      final permission = await geo.Geolocator.checkPermission();
+      if (permission != geo.LocationPermission.always &&
+          permission != geo.LocationPermission.whileInUse) {
+        return;
+      }
+      _locationPermissionGranted = true;
+      if (_styleLoaded) await _installLocationArrow();
+      _locationSubscription = geo.Geolocator.getPositionStream(
+        locationSettings: const geo.LocationSettings(
+          accuracy: geo.LocationAccuracy.high,
+          distanceFilter: 5,
+        ),
+      ).listen((p) { unawaited(_onGpsUpdate(p)); },
+        onError: (Object _) {});
+    } catch (_) {}
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_startLocationUpdates());
+  }
+
+  @override
+  void dispose() {
+    _locationSubscription?.cancel();
+    super.dispose();
+  }
 
   /// Bangunan OSM 3D lembut, hanya jika tileset OpenFreeMap mempunyai
   /// lapisan buildings dan ketinggian yang direkodkan. Tidak mencipta
@@ -190,9 +328,17 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
         throw const FormatException('Peta belum sedia.');
       }
       await controller.clearCircles();
-      if (places.isNotEmpty) {
+      final center = _lastPosition == null
+          ? widget.initialLocation
+          : LatLng(_lastPosition!.latitude, _lastPosition!.longitude);
+      // Don't paint thousands of POIs across Malaysia in one screen.
+      final nearby = places.where((p) =>
+          (p.location.lat - center.lat).abs() < 0.20 &&
+          (p.location.lng - center.lng).abs() < 0.20
+        ).take(350).toList(growable: false);
+      if (nearby.isNotEmpty) {
         await controller.addCircles([
-          for (final place in places)
+          for (final place in nearby)
             ml.CircleOptions(
               geometry: _point(place.location),
               circleRadius: 4.5,
@@ -202,7 +348,7 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
             ),
         ]);
       }
-      if (mounted) setState(() => _overtureCount = places.length);
+      if (mounted) setState(() => _overtureCount = nearby.length);
     } catch (_) {
       if (mounted) {
         setState(() => _error =
@@ -230,6 +376,51 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
     }
   }
 
+  Future<void> _setTomTomKey() async {
+    final controller = TextEditingController();
+    final newKey = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Sambungkan TomTom Traffic'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Masukkan API key TomTom milik anda. Kunci hanya digunakan '
+              'untuk sesi ini, tidak disimpan pada peranti atau GitHub.',
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: controller,
+              obscureText: true,
+              autocorrect: false,
+              enableSuggestions: false,
+              decoration: const InputDecoration(
+                border: OutlineInputBorder(),
+                labelText: 'TomTom API key',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx),
+              child: const Text('Batal')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
+            child: const Text('Sambung'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (!mounted || newKey == null || newKey.trim().isEmpty) return;
+    setState(() {
+      _tomtom = TomTomTrafficApi(runtimeKey: newKey.trim());
+      _tomtomCount = null;
+      _error = null;
+    });
+  }
+
   Future<void> _loadTomTom() async {
     if (_loading || !_tomtom.configured) return;
     setState(() { _loading = true; _error = null; });
@@ -247,6 +438,7 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
     setState(() {
       _night = !_night;
       _styleLoaded = false;
+      _locationArrow = null;
     });
     // Tukar styleString mencetuskan pemuatan semula native style.
     // MapLibre style loaded callback akan melukis semula laluan OSM.
@@ -267,14 +459,17 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
                 tilt: 45,
               ),
               compassEnabled: false,
-              myLocationEnabled: true,
+              myLocationEnabled: false,
+              symbolPlacementTransitionsEnabled: false,
               trackCameraPosition: true,
               onMapCreated: (c) => _controller = c,
               onStyleLoadedCallback: () {
                 _styleLoaded = true;
+                _locationArrow = null;
                 unawaited(() async {
                   await _applyOptionalBuildings();
                   await _drawRoute();
+                  await _installLocationArrow();
                 }());
               },
             ),
@@ -403,6 +598,10 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
                         )
                       else
                         OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFFE4F8FF),
+                            side: const BorderSide(color: Color(0xFF52B5D4)),
+                          ),
                           onPressed: () async {
                             await _controller?.animateCamera(
                               ml.CameraUpdate.newLatLngZoom(
@@ -415,6 +614,10 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
                       if (widget.destination != null) ...[
                         const SizedBox(height: 6),
                         OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFFE4F8FF),
+                            side: const BorderSide(color: Color(0xFF52B5D4)),
+                          ),
                           onPressed: _loading ? null : _loadValhalla,
                           icon: const Icon(Icons.route_rounded),
                           label: const Text('Bandingkan ETA Valhalla'),
@@ -432,6 +635,10 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
                         ),
                       const SizedBox(height: 5),
                       OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFFE4F8FF),
+                            side: const BorderSide(color: Color(0xFF52B5D4)),
+                          ),
                         key: const ValueKey('load-overture'),
                         onPressed: _loading ? null : _loadOverture,
                         icon: const Icon(Icons.place_outlined),
@@ -440,18 +647,40 @@ class _OpenMapExplorerState extends State<OpenMapExplorer> {
                       if (_overtureCount != null)
                         Text(
                           _overtureCount == 0
-                              ? 'Tiada POI Overture dibundel. '
-                                'Eksport data Malaysia dahulu.'
-                              : 'Overture: $_overtureCount POI sebenar dimuatkan',
+                              ? 'Tiada POI Overture dalam cache berhampiran. '
+                                'Liputan cache masih terhad.'
+                              : 'Overture: $_overtureCount POI berhampiran dipaparkan',
                           style: const TextStyle(
                               color: Color(0xFF9BFFF0), fontSize: 12),
                         ),
-                      if (_tomtom.configured)
+                      if (!_tomtom.configured)
                         OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFFE4F8FF),
+                            side: const BorderSide(color: Color(0xFF52B5D4)),
+                          ),
+                          onPressed: _setTomTomKey,
+                          icon: const Icon(Icons.key_rounded),
+                          label: const Text('Sambungkan TomTom (API key)'),
+                        )
+                      else ...[
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFFE4F8FF),
+                            side: const BorderSide(color: Color(0xFF52B5D4)),
+                          ),
                           onPressed: _loading ? null : _loadTomTom,
                           icon: const Icon(Icons.traffic_rounded),
                           label: const Text('Semak insiden TomTom'),
                         ),
+                        TextButton(
+                          onPressed: () => setState(() {
+                            _tomtom = const TomTomTrafficApi();
+                            _tomtomCount = null;
+                          }),
+                          child: const Text('Putuskan sambungan TomTom'),
+                        ),
+                      ],
                       if (_tomtomCount != null)
                         Text(
                           'TomTom: $_tomtomCount insiden dalam lingkungan '

@@ -5,6 +5,17 @@ import 'package:navigator_app/models.dart';
 import 'package:navigator_app/overture_places.dart';
 
 void main() {
+  test('Real Overture POIs are packaged inside the Android app', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final places = await const OverturePlaces().load();
+    expect(places.length, greaterThan(1000));
+    expect(places.first.name.trim(), isNotEmpty);
+    expect(places.every((p) => p.location.lat >= 0.8 &&
+        p.location.lat <= 7.7 &&
+        p.location.lng >= 99 &&
+        p.location.lng <= 119.6), isTrue);
+  });
+
   test('OSRM route geometry must be GeoJSON and real coordinates', () {
     final pts = HybridRoutingApi.parseGeometry({
       'code': 'Ok',
@@ -81,5 +92,25 @@ void main() {
     expect(places.single.name, 'Contoh A');
     expect(OverturePlaces.parse('{"type":"FeatureCollection","features":[]}'),
         isEmpty);
+
+    // Official 2026 Overture schema has names.primary, not always name.
+    final actualSchema = OverturePlaces.parse('''
+      {"type":"FeatureCollection","features":[
+        {"type":"Feature","properties":{"names":{"primary":"Bank Overture"}},
+         "geometry":{"type":"Point","coordinates":[101.6,3.1]}}
+      ]}
+    ''');
+    expect(actualSchema.single.name, 'Bank Overture');
+    expect(OverturePlaces.parse('{"type":"FeatureCollection","features":[]}',
+      maxItems: 0), isEmpty);
+  });
+
+  test('TomTom supports session-only API key, no secret bundled', () {
+    const api = TomTomTrafficApi(runtimeKey: 'test-session-key');
+    expect(api.configured, isTrue);
+    expect(api.effectiveKey, 'test-session-key');
+    expect(TomTomTrafficApi.buildUri(
+      const LatLng(3.15, 101.74), api.effectiveKey,
+    ).queryParameters['key'], 'test-session-key');
   });
 }
