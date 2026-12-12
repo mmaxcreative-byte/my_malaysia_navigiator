@@ -9,6 +9,7 @@ No placeholder/fabricated coordinates or company names are introduced.
 import json
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 OUTPUT = Path("navigator_app/assets/overture_places.geojson")
@@ -27,6 +28,9 @@ REGIONS = {
     "Kota Kinabalu": (116.055, 5.945, 116.125, 6.015),
 }
 PER_REGION = 400
+# Overture's catalogue sometimes answers HTTP 429 (too many requests).
+# Wait and try the same region again before giving up on it.
+RETRY_WAITS = (20, 60)
 
 
 def load_features(filename: Path):
@@ -54,10 +58,20 @@ def prepare():
                 "--type=place", "--bbox=" + ",".join(map(str, bbox)),
                 "-o", str(target),
             ]
-            try:
-                subprocess.run(command, check=True, timeout=200)
-            except (subprocess.SubprocessError, OSError) as exc:
-                failures.append(label + ": " + str(exc))
+            error = None
+            for attempt in range(len(RETRY_WAITS) + 1):
+                try:
+                    subprocess.run(command, check=True, timeout=200)
+                    error = None
+                    break
+                except (subprocess.SubprocessError, OSError) as exc:
+                    error = exc
+                    if attempt < len(RETRY_WAITS):
+                        wait = RETRY_WAITS[attempt]
+                        print(f"{label}: download failed ({exc}); retrying in {wait}s")
+                        time.sleep(wait)
+            if error is not None:
+                failures.append(label + ": " + str(error))
                 continue
             count = 0
             for feature in load_features(target):

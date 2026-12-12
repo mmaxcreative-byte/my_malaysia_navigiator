@@ -30,3 +30,5 @@ jobs:
         with:
           name: navigator-apk
           path: navigator_app/build/app/outputs/flutter-apk/app-release.apk
+          # Simpan APK 7 hari sahaja supaya storan Actions tidak penuh.
+          retention-days: 7
