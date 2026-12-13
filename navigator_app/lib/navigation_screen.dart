@@ -1179,13 +1179,51 @@ class _NavigationScreenState extends State<NavigationScreen> {
       );
       if (!mounted || chosen == null || !_navigating ||
           _destination != destination || _route != route) return;
-      setState(() => _stop = chosen);
-      await _drawMarkers();
-      if (!mounted || !_navigating || _destination != destination) return;
-      _speechPrefix = 'Singgah di ${chosen.name}.';
-      await _loadRoute(fit: false);
+      await _addConfirmedRouteStop(chosen, destination, route);
     } catch (_) {
       if (mounted) _toast('Carian di laluan tidak tersedia. Cuba Berdekatan.');
+    }
+  }
+
+  /// Do not replace the current route or waypoint until the detour is valid.
+  Future<void> _addConfirmedRouteStop(
+      PlaceResult chosen, PlaceResult destination, NavRoute current) async {
+    final origin = _myPos;
+    if (origin == null || _loadingRoute) return;
+    final avoidTolls = _preferNoTolls;
+    final revision = ++_routeRevision;
+    setState(() => _loadingRoute = true);
+    try {
+      final candidate = await _api.route(
+        [origin, chosen.location, destination.location],
+        avoidTolls: avoidTolls,
+      );
+      if (!mounted || revision != _routeRevision || !_navigating ||
+          _destination != destination || _route != current) return;
+      if (avoidTolls && (!candidate.avoidTolls || candidate.hasToll)) {
+        _toast('Tiada lencongan tanpa tol. Laluan asal dikekalkan.');
+        return;
+      }
+      setState(() {
+        _stop = chosen;
+        _routeOptions = [candidate];
+        _tollQuotes = {
+          if (candidate.hasToll && candidate.tollPlazas.isNotEmpty)
+            candidate: _tollRates.estimate(candidate),
+        };
+        _setRoute(candidate);
+      });
+      _speechPrefix = 'Singgah di ${chosen.name}.';
+      await _drawMarkers();
+      await _showRoute(candidate, fit: false);
+    } catch (_) {
+      if (mounted && revision == _routeRevision) {
+        _toast('Hentian tidak dapat ditambah. Laluan asal dikekalkan.');
+      }
+    } finally {
+      if (mounted && revision == _routeRevision) {
+        setState(() => _loadingRoute = false);
+      }
     }
   }
 
