@@ -97,9 +97,9 @@ class LaneStrip extends StatelessWidget {
     final hasPreferred = lanes.any((lane) => lane.valid && lane.active);
     return Container(
       decoration: BoxDecoration(
-        color: const Color(0xF50A294B),
+        color: const Color(0xF51C1828),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFF218CAA)),
+        border: Border.all(color: Colors.white24),
       ),
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
       child: Row(
@@ -132,9 +132,9 @@ class LaneStrip extends StatelessWidget {
         margin: const EdgeInsets.symmetric(horizontal: 2),
         padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 4),
         decoration: BoxDecoration(
-          color: preferred ? const Color(0xFF007EBD) : Colors.transparent,
+          color: preferred ? const Color(0xFF5A4478) : Colors.transparent,
           border: Border.all(
-              color: preferred ? const Color(0xFF5BF1ED) : Colors.white12),
+              color: preferred ? const Color(0xFFE8CEFF) : Colors.white12),
           borderRadius: BorderRadius.circular(8),
         ),
         child: FittedBox(
@@ -967,19 +967,24 @@ class ManeuverBanner extends StatelessWidget {
     final route = signRoute(step);
     final nextStep = next;
 
+    final night = Theme.of(context).brightness == Brightness.dark;
+    final accent = night ? const Color(0xFFE7CFFF) : const Color(0xFFB8FFE8);
     final card = Material(
-      elevation: 12,
-      shadowColor: const Color(0xBB00C9F4),
+      color: Colors.transparent,
+      elevation: 7,
+      shadowColor: Colors.black54,
       borderRadius: BorderRadius.circular(compact ? 16 : 22),
       clipBehavior: Clip.antiAlias,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            colors: [Color(0xFF092A55), Color(0xFF095B86), Color(0xFF087E8D)],
+          gradient: LinearGradient(
+            colors: night
+                ? const [Color(0xF5221739), Color(0xF5322351)]
+                : const [Color(0xFA17252C), Color(0xFA22363A)],
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
           ),
-          border: Border.all(color: const Color(0xFF3CE2F4), width: 1.4),
+          border: Border.all(color: accent.withValues(alpha: 0.42)),
           borderRadius: BorderRadius.circular(compact ? 16 : 22),
         ),
         child: Column(
@@ -992,7 +997,7 @@ class ManeuverBanner extends StatelessWidget {
               child: Row(
                 children: [
                   Icon(iconFor(step),
-                      color: Colors.white, size: compact ? 40 : 58),
+                      color: accent, size: compact ? 37 : 51),
                   SizedBox(width: compact ? 8 : 12),
                   Expanded(
                     child: Column(
@@ -1003,7 +1008,7 @@ class ManeuverBanner extends StatelessWidget {
                           formatDistance(distance),
                           style: TextStyle(
                             color: Colors.white,
-                            fontSize: compact ? 24 : 32,
+                            fontSize: compact ? 24 : 34,
                             fontWeight: FontWeight.w900,
                             height: 1.05,
                           ),
@@ -1017,7 +1022,7 @@ class ManeuverBanner extends StatelessWidget {
                                 if (step.exitNumber != null)
                                   _Badge(
                                     text: 'EXIT ${step.exitNumber}',
-                                    color: const Color(0xFF0B416D),
+                                    color: const Color(0xFF394353),
                                   ),
                                 if (route != null)
                                   _Badge(
@@ -1071,7 +1076,7 @@ class ManeuverBanner extends StatelessWidget {
             ),
             if (nextStep != null)
               Container(
-                color: const Color(0xCC061C3E),
+                color: Colors.black26,
                 padding: EdgeInsets.symmetric(
                     horizontal: compact ? 10 : 14, vertical: 6),
                 child: Row(
@@ -1165,6 +1170,7 @@ class SpeedBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final limit = limitKmh;
     final over = limit != null && speedKmh > limit + 5;
+    final night = Theme.of(context).brightness == Brightness.dark;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -1195,9 +1201,13 @@ class SpeedBadge extends StatelessWidget {
           elevation: 6,
           shape: CircleBorder(
             side: BorderSide(
-                color: over ? const Color(0xFFFF8A80) : const Color(0xFF20CBE8)),
+                color: over
+                    ? const Color(0xFFFF8A80)
+                    : night ? const Color(0xFFC2A5FF) : const Color(0xFF70D7B7)),
           ),
-          color: over ? const Color(0xFFD32F2F) : const Color(0xF2082B52),
+          color: over
+              ? const Color(0xFFD32F2F)
+              : night ? const Color(0xF5271B40) : const Color(0xF51C3434),
           child: SizedBox(
             width: 66,
             height: 66,
@@ -1280,15 +1290,16 @@ class TripBar extends StatelessWidget {
     final eta =
         DateTime.now().add(Duration(seconds: remainingDuration.round()));
     final delayMin = (trafficDelay / 60).round();
+    final night = Theme.of(context).brightness == Brightness.dark;
     final timeColor = delayMin >= 10
         ? const Color(0xFFFF6B6B)
         : delayMin >= 3
             ? const Color(0xFFFFB74D)
-            : const Color(0xFF68EDE4);
+            : night ? const Color(0xFFE8CEFF) : const Color(0xFF9FF2D7);
 
     Widget round(IconData icon, String tip, VoidCallback onTap) => Material(
-          color: const Color(0xFF153D66),
-          shape: const CircleBorder(side: BorderSide(color: Color(0xFF4C93BA))),
+          color: night ? const Color(0xFF3B2B57) : const Color(0xFF294645),
+          shape: const CircleBorder(side: BorderSide(color: Colors.white24)),
           child: IconButton(
             tooltip: tip,
             onPressed: onTap,
@@ -1298,10 +1309,10 @@ class TripBar extends StatelessWidget {
 
     return Material(
       elevation: 10,
-      color: const Color(0xF4082447),
+      color: night ? const Color(0xF523183B) : const Color(0xF5192D30),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(compact ? 18 : 24),
-        side: const BorderSide(color: Color(0xFF278CB5), width: 1.3),
+        side: const BorderSide(color: Colors.white30),
       ),
       child: Padding(
         padding: EdgeInsets.symmetric(
