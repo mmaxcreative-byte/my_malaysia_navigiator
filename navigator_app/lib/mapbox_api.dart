@@ -43,16 +43,23 @@ class MapboxApi {
   ///    "bank islam banting"), anggap perkataan terakhir ialah nama tempat
   ///    ("banting") dan cari "bank islam" di sekitar tempat itu.
   /// 3. Susun ikut berapa banyak perkataan yang sepadan, kemudian jarak.
-  Future<List<PlaceResult>> search(String query, {LatLng? near}) async {
+  ///
+  /// Google Places hanya dipanggil bila [useGoogle] true (pengguna tekan
+  /// Cari / "Cari dengan Google") dan kunci ada — jimat kuota berbayar.
+  Future<List<PlaceResult>> search(
+    String query, {
+    LatLng? near,
+    bool useGoogle = false,
+  }) async {
     final tokens = _tokens(query);
     if (tokens.isEmpty) return [];
     // Gunakan carian seluruh Malaysia sebagai sandaran jika cadangan
     // berhampiran gagal atau tidak mempunyai padanan yang cukup.
     // Tiga sumber serentak: Google Places (jika ada kunci), Mapbox dan
     // OpenStreetMap. Sumber yang gagal diabaikan.
-    final useGoogle = googlePlacesKey.isNotEmpty;
+    final withGoogle = useGoogle && googlePlacesKey.isNotEmpty;
     final batches = await Future.wait([
-      if (useGoogle)
+      if (withGoogle)
         _google(query, near: near).catchError((Object _) => <PlaceResult>[]),
       _forward(query, near: near).catchError((Object _) => <PlaceResult>[]),
       if (near != null)
@@ -79,7 +86,7 @@ class MapboxApi {
     }
 
     for (var i = 0; i < batches.length; i++) {
-      addAll(batches[i], bonus: useGoogle && i == 0 ? 0.5 : 0);
+      addAll(batches[i], bonus: withGoogle && i == 0 ? 0.5 : 0);
     }
 
     // Padanan penuh dalam alamat sahaja tidak cukup untuk carian premis:
