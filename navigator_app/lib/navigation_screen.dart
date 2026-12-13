@@ -1162,13 +1162,21 @@ class _NavigationScreenState extends State<NavigationScreen> {
                 ListTile(
                   title: Text('${category.label} di laluan'),
                   subtitle: Text(_stop == null
-                      ? 'Pilih untuk tambah hentian. Destinasi akhir dikekalkan.'
-                      : 'Pilih untuk ganti hentian semasa. Destinasi akhir dikekalkan.'),
+                      ? 'Pilih hentian • sehingga 40 km ke hadapan • © penyumbang OpenStreetMap'
+                      : 'Pilih untuk ganti hentian • © penyumbang OpenStreetMap'),
+                ),
+                ListTile(
+                  title: const Text('Lesen data OpenStreetMap'),
+                  trailing: const Icon(Icons.open_in_new, size: 16),
+                  onTap: () => launchUrl(
+                    Uri.https('www.openstreetmap.org', '/copyright'),
+                    mode: LaunchMode.externalApplication,
+                  ),
                 ),
                 for (final place in places)
                   ListTile(
                     title: Text(place.name),
-                    subtitle: Text(place.address),
+                    subtitle: place.address.isEmpty ? null : Text(place.address),
                     trailing: const Icon(Icons.add_location_alt_outlined),
                     onTap: () => Navigator.of(sheet).pop(place),
                   ),
