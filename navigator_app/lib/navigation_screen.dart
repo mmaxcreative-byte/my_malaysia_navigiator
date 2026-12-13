@@ -257,6 +257,27 @@ class _NavigationScreenState extends State<NavigationScreen> {
       await style.setStyleImportConfigProperty(
           'basemap', 'showPointOfInterestLabels', true);
     } catch (_) {}
+    // Optional Standard properties: older native style versions may not
+    // expose every override. Keep other settings and routing independent.
+    final roadColors = _night
+        ? const {
+            'colorMotorways': '#665492',
+            'colorTrunks': '#514177',
+            'colorRoads': '#3B3155',
+            'colorRoadLabels': '#EEEBF8',
+          }
+        : const {
+            'colorMotorways': '#DDD8C9',
+            'colorTrunks': '#E4DFD0',
+            'colorRoads': '#F4F2EC',
+            'colorRoadLabels': '#253333',
+          };
+    for (final entry in roadColors.entries) {
+      try {
+        await style.setStyleImportConfigProperty(
+            'basemap', entry.key, entry.value);
+      } catch (_) {}
+    }
   }
 
   // ---------------------------------------------------------------------
@@ -507,11 +528,11 @@ class _NavigationScreenState extends State<NavigationScreen> {
       case 'moderate':
         return _night ? 0xFFFFBD52 : 0xFFFFA000;
       case 'heavy':
-        return _night ? 0xFFFF7262 : 0xFFE53935;
+        return _night ? 0xFFFF6B63 : 0xFFD92C35;
       case 'severe':
-        return _night ? 0xFFFF4E9B : 0xFF8B0000;
+        return _night ? 0xFFFF3F50 : 0xFFA21326;
       default:
-        return _night ? 0xFF22CFFF : 0xFF118FFF;
+        return _night ? 0xFFE9D7FF : 0xFF086957;
     }
   }
 
@@ -634,29 +655,28 @@ class _NavigationScreenState extends State<NavigationScreen> {
                 lineWidth: 5,
                 lineOpacity: 0.8,
               ),
-        // Halo sian berlapis supaya laluan jelas di atas bangunan 3D.
-        // Lapisan blur dan garis asas digunakan bersama anotasi trafik sebenar.
+        // Keep the halo under the real congestion segments, not over them.
         mb.PolylineAnnotationOptions(
           geometry: all,
-          lineColor: 0xFF22DFF7,
-          lineWidth: _navigating ? 32 : 26,
-          lineOpacity: _night ? 0.64 : 0.39,
+          lineColor: _night ? 0xFF9865FF : 0xFF41BC96,
+          lineWidth: _navigating ? 24 : 20,
+          lineOpacity: _night ? 0.72 : 0.35,
           lineSortKey: 1,
           lineBlur: 8,
         ),
         mb.PolylineAnnotationOptions(
           geometry: all,
-          lineColor: 0xFF56F4FF,
-          lineWidth: _navigating ? 21 : 18,
-          lineOpacity: _night ? 0.47 : 0.30,
+          lineColor: _night ? 0xFFC09BFF : 0xFF5CC9A7,
+          lineWidth: _navigating ? 16 : 14,
+          lineOpacity: _night ? 0.65 : 0.32,
           lineSortKey: 1.5,
           lineBlur: 3,
         ),
         mb.PolylineAnnotationOptions(
           geometry: all,
-          lineColor: 0xFF062F6C,
+          lineColor: _night ? 0xFF6F46C4 : 0xFFE8FFF6,
           lineSortKey: 2,
-          lineWidth: _navigating ? 17 : 15,
+          lineWidth: _navigating ? 12 : 10,
         ),
       ];
 
@@ -671,7 +691,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
             geometry: line(coords.sublist(start, i + 1)),
             lineColor: _congestionColor(level(start)),
             lineSortKey: 3,
-            lineWidth: _navigating ? 12 : 11,
+            lineWidth: _navigating ? 7 : 6,
           ));
           start = i;
         }
@@ -1023,9 +1043,9 @@ class _NavigationScreenState extends State<NavigationScreen> {
               onTap: () => Navigator.of(ctx).pop('voice'),
             ),
             ListTile(
-              leading: const Icon(Icons.local_gas_station),
-              title: const Text('Stesen minyak di laluan'),
-              onTap: () => Navigator.of(ctx).pop('fuel'),
+              leading: const Icon(Icons.add_location_alt_outlined),
+              title: const Text('Singgah di laluan'),
+              onTap: () => Navigator.of(ctx).pop('route-stops'),
             ),
             ListTile(
               leading: const Icon(Icons.place_rounded),
@@ -1056,8 +1076,8 @@ class _NavigationScreenState extends State<NavigationScreen> {
     switch (action) {
       case 'voice':
         _toggleVoice();
-      case 'fuel':
-        await _findFuel();
+      case 'route-stops':
+        await _findStopsAlongRoute();
       case 'nearby':
         await _findNearby();
       case 'alerts':
@@ -1066,6 +1086,106 @@ class _NavigationScreenState extends State<NavigationScreen> {
         await _openSettings();
       case 'end':
         await _stopNavigation();
+    }
+  }
+
+  /// Cari di baki laluan sahaja. Destinasi akhir kekal seperti asal.
+  Future<void> _findStopsAlongRoute() async {
+    final route = _route;
+    final destination = _destination;
+    if (!_navigating || route == null || destination == null ||
+        route.coordinates.length < 2) return;
+    final category = await showModalBottomSheet<NearbyCategory>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheet) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const ListTile(title: Text('Singgah di laluan')),
+            for (final item in NearbyCategory.main.where((c) =>
+                const {'gas_station', 'restaurant', 'mosque', 'charging_station'}
+                    .contains(c.categoryId)))
+              ListTile(
+                leading: Icon(item.icon),
+                title: Text(item.label),
+                onTap: () => Navigator.of(sheet).pop(item),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || category == null || !_navigating ||
+        _destination != destination || _route != route) return;
+    final pos = _myPos;
+    final snap = pos == null
+        ? null
+        : snapToLine(pos, route.coordinates, route.cumulative);
+    final from = (snap?.segment ?? _snapSegment)
+        .clamp(0, route.coordinates.length - 2).toInt();
+    final ahead = route.coordinates.sublist(from);
+    if (snap != null && route.cumulative.length == route.coordinates.length) {
+      final segmentStart = route.cumulative[from];
+      final span = route.cumulative[from + 1] - segmentStart;
+      if (span > 0) {
+        final fraction = ((snap.along - segmentStart) / span)
+            .clamp(0.0, 1.0).toDouble();
+        final a = ahead.first;
+        final b = ahead[1];
+        ahead[0] = LatLng(
+          a.lat + (b.lat - a.lat) * fraction,
+          a.lng + (b.lng - a.lng) * fraction,
+        );
+      }
+    }
+    _toast('Mencari ${category.label.toLowerCase()} di laluan...');
+    try {
+      final places = await _api.placesAlongRoute(category.categoryId, ahead);
+      if (!mounted || !_navigating || _destination != destination ||
+          _route != route) return;
+      if (places.isEmpty) {
+        _toast('Tiada hasil di laluan. Carian Berdekatan masih tersedia.');
+        return;
+      }
+      final chosen = await showModalBottomSheet<PlaceResult>(
+        context: context,
+        showDragHandle: true,
+        isScrollControlled: true,
+        builder: (sheet) => SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(sheet).height * 0.65,
+            ),
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                ListTile(
+                  title: Text('${category.label} di laluan'),
+                  subtitle: Text(_stop == null
+                      ? 'Pilih untuk tambah hentian. Destinasi akhir dikekalkan.'
+                      : 'Pilih untuk ganti hentian semasa. Destinasi akhir dikekalkan.'),
+                ),
+                for (final place in places)
+                  ListTile(
+                    title: Text(place.name),
+                    subtitle: Text(place.address),
+                    trailing: const Icon(Icons.add_location_alt_outlined),
+                    onTap: () => Navigator.of(sheet).pop(place),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+      if (!mounted || chosen == null || !_navigating ||
+          _destination != destination || _route != route) return;
+      setState(() => _stop = chosen);
+      await _drawMarkers();
+      if (!mounted || !_navigating || _destination != destination) return;
+      _speechPrefix = 'Singgah di ${chosen.name}.';
+      await _loadRoute(fit: false);
+    } catch (_) {
+      if (mounted) _toast('Carian di laluan tidak tersedia. Cuba Berdekatan.');
     }
   }
 
@@ -1748,11 +1868,30 @@ class _NavigationScreenState extends State<NavigationScreen> {
               300) {
         next = route.steps[_stepIndex + 1];
       }
-      return ManeuverBanner(
+      final banner = ManeuverBanner(
         step: step,
         distance: _distToManeuver,
         next: next,
         compact: _landscape,
+      );
+      if (_landscape) return banner;
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          banner,
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: ActionChip(
+                avatar: const Icon(Icons.add_location_alt_outlined, size: 18),
+                label: const Text('Singgah di laluan'),
+                onPressed: _findStopsAlongRoute,
+              ),
+            ),
+          ),
+        ],
       );
     }
     if (_homeMode) {
