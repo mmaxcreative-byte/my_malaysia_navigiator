@@ -455,34 +455,92 @@ class MapboxApi {
     return List.of(await _forward('petrol station', near: at));
   }
 
-  /// Search Box results for the remaining route. No nearby fallback here:
-  /// the caller must not present arbitrary proximity results as route stops.
+  /// OSM route-corridor search. Search Box does not list Malaysia coverage.
+  /// It runs only after the driver requests a category; it needs no API key.
   Future<List<PlaceResult>> placesAlongRoute(
     String categoryId,
     List<LatLng> routeAhead,
   ) async {
-    final uri = routeStopSearchUri(categoryId, routeAhead);
+    final corridor = routeStopCorridor(routeAhead);
+    final uri = routeStopSearchUri(categoryId, corridor);
     if (uri == null) return const [];
-    return _parsePlaces(await _getJson(uri));
+    final response = await _getJson(uri);
+    if (response['remark'] != null) {
+      throw MapboxApiException('Perkhidmatan carian OSM tidak tersedia.');
+    }
+    return parseRouteStops(response, corridor);
   }
 
-  Uri? routeStopSearchUri(String categoryId, List<LatLng> routeAhead) {
-    if (routeAhead.length < 2 ||
-        !const {'gas_station', 'restaurant', 'mosque', 'charging_station'}
-            .contains(categoryId)) return null;
-    return Uri.https(
-      _host,
-      '/search/searchbox/v1/category/$categoryId',
-      {
-        'country': 'MY',
-        'limit': '10',
-        'access_token': token,
-        'route': encodePolyline(sample(routeAhead, 80)),
-        'route_geometry': 'polyline',
-        'sar_type': 'isochrone',
-        'time_deviation': '5',
-      },
-    );
+  static List<LatLng> routeStopCorridor(List<LatLng> route) {
+    if (route.length < 2) return route;
+    final corridor = <LatLng>[route.first];
+    var covered = 0.0;
+    for (var i = 1; i < route.length; i++) {
+      final a = route[i - 1];
+      final b = route[i];
+      final length = distanceBetween(a, b);
+      if (!length.isFinite || length <= 0) continue;
+      if (covered + length >= 40000) {
+        final fraction = (40000 - covered) / length;
+        corridor.add(LatLng(a.lat + (b.lat - a.lat) * fraction,
+            a.lng + (b.lng - a.lng) * fraction));
+        break;
+      }
+      covered += length;
+      corridor.add(b);
+    }
+    return corridor;
+  }
+
+  static Uri? routeStopSearchUri(String categoryId, List<LatLng> corridor) {
+    final tags = switch (categoryId) {
+      'gas_station' => '["amenity"="fuel"]',
+      'restaurant' => '["amenity"="restaurant"]',
+      'mosque' => '["amenity"="place_of_worship"]["religion"="muslim"]',
+      'charging_station' => '["amenity"="charging_station"]',
+      _ => null,
+    };
+    if (tags == null || corridor.length < 2 ||
+        corridor.any((p) => !p.lat.isFinite || !p.lng.isFinite ||
+            p.lat.abs() > 90 || p.lng.abs() > 180)) return null;
+    final path = sample(corridor, 70).map((p) =>
+        '${p.lat.toStringAsFixed(5)},${p.lng.toStringAsFixed(5)}').join(',');
+    return Uri.https('overpass-api.de', '/api/interpreter', {
+      'data': '[out:json][timeout:8];nwr(around:1200,$path)$tags;out center 240;',
+    });
+  }
+
+  static List<PlaceResult> parseRouteStops(
+      Map<String, dynamic> json, List<LatLng> corridor) {
+    final elements = json['elements'];
+    if (elements is! List || corridor.length < 2) return const [];
+    final cumulative = cumulativeDistances(corridor);
+    final matches = <(PlaceResult, double)>[];
+    for (final item in elements) {
+      if (item is! Map || item['tags'] is! Map) continue;
+      final tags = item['tags'] as Map;
+      final rawName = tags['name:ms'] ?? tags['name'] ?? tags['brand'];
+      if (rawName is! String || rawName.trim().isEmpty) continue;
+      final center = item['center'] is Map ? item['center'] as Map : item;
+      final lat = center['lat'];
+      final lon = center['lon'];
+      if (lat is! num || lon is! num ||
+          !lat.isFinite || !lon.isFinite || lat.abs() > 90 || lon.abs() > 180) {
+        continue;
+      }
+      final location = LatLng(lat.toDouble(), lon.toDouble());
+      final snap = snapToLine(location, corridor, cumulative);
+      if (snap.offRoute > 1200) continue;
+      final name = rawName.trim();
+      if (matches.any((m) => m.$1.name.toLowerCase() == name.toLowerCase() &&
+          distanceBetween(m.$1.location, location) < 100)) continue;
+      final address = [tags['addr:street'], tags['addr:city']]
+          .whereType<String>().where((s) => s.trim().isNotEmpty).join(', ');
+      matches.add((PlaceResult(name: name, address: address, location: location),
+          snap.along));
+    }
+    matches.sort((a, b) => a.$2.compareTo(b.$2));
+    return matches.take(12).map((m) => m.$1).toList();
   }
 
   /// Cari tempat berdekatan ikut kategori Mapbox (contoh "restaurant").
