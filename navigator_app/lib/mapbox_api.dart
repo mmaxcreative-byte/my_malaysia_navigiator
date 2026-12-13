@@ -455,6 +455,29 @@ class MapboxApi {
     return List.of(await _forward('petrol station', near: at));
   }
 
+  /// Search Box results for the remaining route. No nearby fallback here:
+  /// the caller must not present arbitrary proximity results as route stops.
+  Future<List<PlaceResult>> placesAlongRoute(
+    String categoryId,
+    List<LatLng> routeAhead,
+  ) async {
+    if (routeAhead.length < 2) return const [];
+    final json = await _getJson(Uri.https(
+      _host,
+      '/search/searchbox/v1/category/$categoryId',
+      {
+        'country': 'MY',
+        'limit': '10',
+        'access_token': token,
+        'route': encodePolyline(sample(routeAhead, 80)),
+        'route_geometry': 'polyline',
+        'sar_type': 'isochrone',
+        'time_deviation': '5',
+      },
+    ));
+    return _parsePlaces(json);
+  }
+
   /// Cari tempat berdekatan ikut kategori Mapbox (contoh "restaurant").
   /// Jika kategori tidak disokong atau kosong, guna carian teks biasa
   /// tanpa penapis nama ketat — "Restoran Ali" tetap muncul untuk
