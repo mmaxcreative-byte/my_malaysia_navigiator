@@ -461,8 +461,16 @@ class MapboxApi {
     String categoryId,
     List<LatLng> routeAhead,
   ) async {
-    if (routeAhead.length < 2) return const [];
-    final json = await _getJson(Uri.https(
+    final uri = routeStopSearchUri(categoryId, routeAhead);
+    if (uri == null) return const [];
+    return _parsePlaces(await _getJson(uri));
+  }
+
+  Uri? routeStopSearchUri(String categoryId, List<LatLng> routeAhead) {
+    if (routeAhead.length < 2 ||
+        !const {'gas_station', 'restaurant', 'mosque', 'charging_station'}
+            .contains(categoryId)) return null;
+    return Uri.https(
       _host,
       '/search/searchbox/v1/category/$categoryId',
       {
@@ -474,8 +482,7 @@ class MapboxApi {
         'sar_type': 'isochrone',
         'time_deviation': '5',
       },
-    ));
-    return _parsePlaces(json);
+    );
   }
 
   /// Cari tempat berdekatan ikut kategori Mapbox (contoh "restaurant").
