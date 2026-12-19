@@ -777,7 +777,13 @@ class _NavigationScreenState extends State<NavigationScreen> {
     _searching = false;
   }
 
-  Future<void> _runSearch(String q) async {
+  /// Kunci Google Places ada dalam build ini.
+  bool get _googleEnabled => kGooglePlacesKey.isNotEmpty;
+
+  /// [google] true hanya bila pengguna sendiri meminta carian (tekan Cari,
+  /// cadangan, atau "Cari dengan Google"). Semasa menaip, Google tidak
+  /// dipanggil supaya kuota percuma tidak cepat habis.
+  Future<void> _runSearch(String q, {bool google = false}) async {
     setState(() {
       _invalidateSearch();
       _searching = true;
@@ -786,7 +792,8 @@ class _NavigationScreenState extends State<NavigationScreen> {
     List<PlaceResult> results = [];
     String? message;
     try {
-      results = await _api.search(q, near: _myPos);
+      results = await _api.search(q,
+          near: _myPos, useGoogle: google && _googleEnabled);
       if (results.isEmpty) message = 'Tiada hasil untuk "$q".';
     } on MapboxApiException catch (e) {
       message = e.message;
@@ -2475,7 +2482,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
             onChanged: _onSearchChanged,
             textInputAction: TextInputAction.search,
             onSubmitted: (q) {
-              if (q.trim().length >= 2) _runSearch(q.trim());
+              if (q.trim().length >= 2) _runSearch(q.trim(), google: true);
             },
             style: TextStyle(color: scheme.onSurface, fontSize: 16),
             decoration: InputDecoration(
@@ -2548,7 +2555,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
                     _searchCtrl.text = query;
                     _searchCtrl.selection = TextSelection.collapsed(
                         offset: query.length);
-                    _runSearch(query);
+                    _runSearch(query, google: true);
                   },
                 ),
             ],
@@ -2597,13 +2604,26 @@ class _NavigationScreenState extends State<NavigationScreen> {
             _searchCtrl.text.trim().length >= 3)
           Padding(
             padding: const EdgeInsets.only(top: 6),
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: ActionChip(
-                avatar: const Icon(Icons.travel_explore, size: 18),
-                label: const Text('Tidak jumpa? Cari di Google Maps'),
-                onPressed: () => _openInGoogleMaps(_searchCtrl.text.trim()),
-              ),
+            child: Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                if (_googleEnabled)
+                  ActionChip(
+                    avatar: const Icon(Icons.search, size: 18),
+                    label: const Text('Cari dengan Google'),
+                    onPressed: _searching
+                        ? null
+                        : () => _runSearch(_searchCtrl.text.trim(),
+                            google: true),
+                  ),
+                ActionChip(
+                  avatar: const Icon(Icons.travel_explore, size: 18),
+                  label: const Text('Tidak jumpa? Cari di Google Maps'),
+                  onPressed: () => _openInGoogleMaps(_searchCtrl.text.trim()),
+                ),
+              ],
             ),
           ),
         if (_results.isNotEmpty || _searchMessage != null)
