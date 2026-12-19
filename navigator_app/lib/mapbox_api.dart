@@ -46,10 +46,15 @@ class MapboxApi {
   ///
   /// Google Places hanya dipanggil bila [useGoogle] true (pengguna tekan
   /// Cari / "Cari dengan Google") dan kunci ada — jimat kuota berbayar.
+  ///
+  /// [thorough] true (pengguna tekan Cari) turut bertanya OpenStreetMap
+  /// Nominatim — kuat untuk taman perumahan, surau, sekolah dan kampung.
+  /// Nominatim tidak dibenarkan untuk carian semasa menaip.
   Future<List<PlaceResult>> search(
     String query, {
     LatLng? near,
     bool useGoogle = false,
+    bool thorough = false,
   }) async {
     final tokens = _tokens(query);
     if (tokens.isEmpty) return [];
@@ -65,6 +70,9 @@ class MapboxApi {
       if (near != null)
         _forward(query).catchError((Object _) => <PlaceResult>[]),
       _photon(query, near: near).catchError((Object _) => <PlaceResult>[]),
+      if (thorough)
+        _nominatim(query, near: near)
+            .catchError((Object _) => <PlaceResult>[]),
     ]);
     // Hasil kosong masih boleh diselamatkan oleh carian kawasan di bawah.
     final scores = <PlaceResult, double>{};
@@ -273,6 +281,83 @@ class MapboxApi {
           (coords[1] as num).toDouble(),
           (coords[0] as num).toDouble(),
         ),
+      ));
+    }
+    return out;
+  }
+
+  /// Masa panggilan Nominatim terakhir (polisi: maksimum 1 permintaan/saat).
+  static DateTime? _lastNominatim;
+
+  /// Carian OpenStreetMap Nominatim — hanya bila pengguna tekan Cari.
+  Future<List<PlaceResult>> _nominatim(String query, {LatLng? near}) async {
+    final now = DateTime.now();
+    final last = _lastNominatim;
+    if (last != null && now.difference(last) < const Duration(seconds: 1)) {
+      return const [];
+    }
+    _lastNominatim = now;
+    final params = <String, String>{
+      'q': query,
+      'format': 'jsonv2',
+      'countrycodes': 'my',
+      'limit': '8',
+      'accept-language': 'ms,en',
+    };
+    if (near != null) {
+      // Keutamaan ~50 km di sekeliling pengguna, tanpa menghadkan hasil.
+      params['viewbox'] = '${(near.lng - 0.5).toStringAsFixed(4)},'
+          '${(near.lat + 0.5).toStringAsFixed(4)},'
+          '${(near.lng + 0.5).toStringAsFixed(4)},'
+          '${(near.lat - 0.5).toStringAsFixed(4)}';
+    }
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 6)
+      ..userAgent = 'MyMalaysiaNavigator/1.0 '
+          '(+https://github.com/mmaxcreative-byte/my_malaysia_navigiator)';
+    try {
+      final request = await client.getUrl(
+          Uri.https('nominatim.openstreetmap.org', '/search', params));
+      final response =
+          await request.close().timeout(const Duration(seconds: 8));
+      final text = await response
+          .transform(utf8.decoder)
+          .join()
+          .timeout(const Duration(seconds: 8));
+      if (response.statusCode != 200) return const [];
+      return parseNominatim(jsonDecode(text));
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// Tukar jawapan Nominatim (jsonv2) kepada senarai tempat.
+  static List<PlaceResult> parseNominatim(Object? json) {
+    if (json is! List) return const [];
+    final out = <PlaceResult>[];
+    for (final item in json) {
+      if (item is! Map) continue;
+      final lat = double.tryParse('${item['lat']}');
+      final lng = double.tryParse('${item['lon']}');
+      if (lat == null || lng == null) continue;
+      final display = (item['display_name'] ?? '').toString().trim();
+      final parts = display
+          .split(',')
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
+      final rawName = (item['name'] ?? '').toString().trim();
+      final name = rawName.isNotEmpty
+          ? rawName
+          : (parts.isEmpty ? '' : parts.first);
+      if (name.isEmpty) continue;
+      final address = parts
+          .where((p) => p != name && p.toLowerCase() != 'malaysia')
+          .join(', ');
+      out.add(PlaceResult(
+        name: name,
+        address: address,
+        location: LatLng(lat, lng),
       ));
     }
     return out;
@@ -908,7 +993,14 @@ class MapboxApi {
       destinations: _joinText(s['destinations']),
       exitNumber: _firstExit(s['exits']),
       trafficSignal: junction?['traffic_signal'] == true,
+      ref: (s['ref'] ?? '').toString().trim(),
+      motorway: _isMotorway(junction?['classes']),
     );
+  }
+
+  static bool _isMotorway(Object? classes) {
+    if (classes is! List) return false;
+    return classes.contains('motorway') || classes.contains('toll');
   }
 
   static String _joinText(Object? v) {

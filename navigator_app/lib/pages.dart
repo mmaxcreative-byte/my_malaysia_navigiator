@@ -8,6 +8,7 @@ import 'instructions_ms.dart';
 import 'models.dart';
 import 'saved_places.dart';
 import 'toll_api.dart';
+import 'trip_costs.dart';
 import 'v6_ui.dart';
 
 // ===========================================================================
@@ -1010,22 +1011,29 @@ class _AlertsPageState extends State<AlertsPage> {
 // Kadar Tol Malaysia
 // ===========================================================================
 
-/// Skrin "Kadar Tol Malaysia": semak caj Kelas 1 antara dua plaza.
+/// Skrin "Kadar Tol Malaysia": semak caj Kelas 1–5 antara dua plaza.
 class TollRatePage extends StatefulWidget {
-  const TollRatePage({super.key, required this.rates});
+  const TollRatePage({
+    super.key,
+    required this.rates,
+    this.initialClass = VehicleClass.kelas1,
+  });
 
   final TollRates rates;
+  final VehicleClass initialClass;
 
   @override
   State<TollRatePage> createState() => _TollRatePageState();
 }
 
 class _TollRatePageState extends State<TollRatePage> {
-  List<Map<(String, String), int>>? _tables;
+  List<TollTable>? _tables;
   List<String> _names = const [];
   bool _failed = false;
   String? _from;
   String? _to;
+  late VehicleClass _class = widget.initialClass;
+  int _loadRevision = 0;
 
   @override
   void initState() {
@@ -1034,9 +1042,14 @@ class _TollRatePageState extends State<TollRatePage> {
   }
 
   Future<void> _load() async {
-    setState(() => _failed = false);
-    final tables = await widget.rates.tables();
-    if (!mounted) return;
+    final revision = ++_loadRevision;
+    final vehicleClass = _class;
+    setState(() {
+      _failed = false;
+      _tables = null;
+    });
+    final tables = await widget.rates.tables(vehicleClass: vehicleClass.code);
+    if (!mounted || revision != _loadRevision) return;
     setState(() {
       _tables = tables;
       _failed = tables == null;
@@ -1060,7 +1073,7 @@ class _TollRatePageState extends State<TollRatePage> {
     final from = _from;
     final to = _to;
     final amount = tables != null && from != null && to != null
-        ? TollRates.quote(from, to, tables)
+        ? TollRates.quote(from, to, tables, vehicleClass: _class.code)
         : null;
 
     Widget field(String label, String? value, VoidCallback onTap) =>
@@ -1079,6 +1092,37 @@ class _TollRatePageState extends State<TollRatePage> {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
         children: [
+          SizedBox(
+            height: 42,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: [
+                for (final vc in VehicleClass.values)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      key: ValueKey('rate-class-${vc.code}'),
+                      avatar: Icon(vc.icon,
+                          size: 18, color: vc == _class ? V6.bg : V6.accent),
+                      label: Text(vc.label),
+                      selected: vc == _class,
+                      selectedColor: V6.accent,
+                      backgroundColor: V6.card,
+                      labelStyle: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        color: vc == _class ? V6.bg : V6.text,
+                      ),
+                      onSelected: (_) {
+                        if (vc == _class) return;
+                        setState(() => _class = vc);
+                        _load();
+                      },
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
           if (tables == null && !_failed)
             const Padding(
               padding: EdgeInsets.all(32),
@@ -1116,8 +1160,10 @@ class _TollRatePageState extends State<TollRatePage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('Anggaran Caj Tol (Kelas 1 · kereta)',
-                      style: TextStyle(
+                  Text(
+                      'Anggaran Caj Tol (${_class.label} · '
+                      '${_class.description.toLowerCase()})',
+                      style: const TextStyle(
                           color: V6.textDim, fontWeight: FontWeight.w700)),
                   const SizedBox(height: 8),
                   Text(

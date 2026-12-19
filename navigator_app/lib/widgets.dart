@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'hybrid_routing_api.dart';
@@ -252,12 +254,22 @@ class RouteOptionsSheet extends StatefulWidget {
     required this.quotes,
     this.destinationName,
     this.compareOsm,
+    this.vehicleLabel = 'kereta',
+    this.onShowCosts,
   });
 
   final List<NavRoute> options;
   final NavRoute? selected;
   final Map<NavRoute, Future<double?>> quotes;
   final String? destinationName;
+
+  /// "kereta" atau "Kelas 2" dsb. untuk label anggaran tol.
+  final String vehicleLabel;
+
+  /// Buka "Pecahan Tol & Kos Trip". Pulangkan anggaran tol baharu (jika
+  /// kelas kenderaan ditukar) bersama label kenderaan.
+  final Future<(Map<NavRoute, Future<double?>>, String)?> Function(
+      NavRoute route)? onShowCosts;
 
   /// Hanya dipanggil atas permintaan pengguna, bukan secara automatik.
   final Future<HybridRouteEstimate> Function()? compareOsm;
@@ -272,6 +284,55 @@ class _RouteOptionsSheetState extends State<RouteOptionsSheet> {
   int _routeFilter = 0; // 0: cadangan, 1: tanpa tol, 2: bertol
   Future<HybridRouteEstimate>? _osmResult;
   bool _osmRequested = false;
+  late Map<NavRoute, Future<double?>> _quotes = widget.quotes;
+  late String _vehicleLabel = widget.vehicleLabel;
+
+  /// Laluan bertol dengan anggaran tol termurah (diketahui).
+  NavRoute? _cheapestToll;
+
+  @override
+  void initState() {
+    super.initState();
+    _findCheapest();
+  }
+
+  Future<void> _findCheapest() async {
+    final quotes = _quotes;
+    final tolled = widget.options.where((r) => !_free(r)).toList();
+    if (tolled.length < 2) {
+      if (_cheapestToll != null) setState(() => _cheapestToll = null);
+      return;
+    }
+    NavRoute? best;
+    double? bestAmount;
+    for (final r in tolled) {
+      double? amount;
+      try {
+        amount = await quotes[r];
+      } catch (_) {
+        amount = null;
+      }
+      if (amount == null) continue;
+      if (bestAmount == null || amount < bestAmount) {
+        best = r;
+        bestAmount = amount;
+      }
+    }
+    if (!mounted || !identical(quotes, _quotes)) return;
+    setState(() => _cheapestToll = best);
+  }
+
+  Future<void> _showCosts(NavRoute route) async {
+    final callback = widget.onShowCosts;
+    if (callback == null) return;
+    final result = await callback(route);
+    if (!mounted || result == null) return;
+    setState(() {
+      _quotes = result.$1;
+      _vehicleLabel = result.$2;
+    });
+    unawaited(_findCheapest());
+  }
 
   void _compareOsmOnce() {
     if (_osmRequested || widget.compareOsm == null) return;
@@ -321,9 +382,22 @@ class _RouteOptionsSheetState extends State<RouteOptionsSheet> {
       }
     }
 
+    final shortest = options.isEmpty
+        ? null
+        : options.reduce((a, b) => a.distance <= b.distance ? a : b);
+    final anyFree = options.any(_free);
+    final anyToll = options.any((o) => !_free(o));
+
     Widget card(int index, NavRoute r) {
       final selected = r == picked;
       final faster = r == fastest && options.length > 1;
+      final badges = <(String, Color)>[
+        if (faster) ('Paling Pantas', const Color(0xFF14E6F2)),
+        if (r == shortest && r != fastest && options.length > 1)
+          ('Paling Dekat', const Color(0xFF8AB4FF)),
+        if (_free(r) && anyToll) ('Bebas Tol', const Color(0xFF3DDC84)),
+        if (r == _cheapestToll) ('Tol Termurah', const Color(0xFFFFC83D)),
+      ];
       return Padding(
         key: ValueKey('route-option-$index'),
         padding: const EdgeInsets.only(bottom: 10),
@@ -359,6 +433,18 @@ class _RouteOptionsSheetState extends State<RouteOptionsSheet> {
                             fontSize: 16,
                           ),
                         ),
+                        if (badges.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            child: Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              children: [
+                                for (final (label, color) in badges)
+                                  RouteBadge(label: label, color: color),
+                              ],
+                            ),
+                          ),
                         Text(
                           '${formatDuration(r.duration)} • '
                           '${formatDistance(r.distance)}'
@@ -369,7 +455,9 @@ class _RouteOptionsSheetState extends State<RouteOptionsSheet> {
                           style: const TextStyle(
                               color: V6.textDim, fontSize: 12.5),
                           child: TollLabel(
-                              route: r, quote: widget.quotes[r]),
+                              route: r,
+                              quote: _quotes[r],
+                              vehicleLabel: _vehicleLabel),
                         ),
                       ],
                     ),
@@ -451,8 +539,23 @@ class _RouteOptionsSheetState extends State<RouteOptionsSheet> {
                 row(
                   Icons.toll_rounded,
                   'Anggaran Caj Tol',
-                  _TollAmount(route: picked, quote: widget.quotes[picked]),
+                  _TollAmount(route: picked, quote: _quotes[picked]),
                 ),
+                if (widget.onShowCosts != null)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      key: const ValueKey('open-trip-costs'),
+                      onPressed: () => _showCosts(picked),
+                      icon: const Icon(Icons.receipt_long_rounded,
+                          color: V6.accent),
+                      label: const Text(
+                        'Pecahan tol, kelas kenderaan & kos minyak',
+                        style: TextStyle(
+                            color: V6.accent, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                  ),
               ],
             ),
           );
@@ -551,6 +654,13 @@ class _RouteOptionsSheetState extends State<RouteOptionsSheet> {
                             'Tiada pilihan laluan bagi penapis ini.',
                             style: TextStyle(color: V6.textDim),
                           ),
+                        ),
+                      if (anyToll && !anyFree)
+                        const Padding(
+                          padding: EdgeInsets.only(bottom: 8),
+                          child: Text(
+                              'Tiada laluan bebas tol ditemui untuk destinasi ini.',
+                              style: TextStyle(color: V6.textDim)),
                         ),
                       if (options.length == 1)
                         const Padding(
@@ -720,11 +830,45 @@ class _TollAmount extends StatelessWidget {
   }
 }
 
+/// Lencana kecil pada kad laluan: "Paling Pantas", "Bebas Tol", dll.
+class RouteBadge extends StatelessWidget {
+  const RouteBadge({super.key, required this.label, required this.color});
+
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: color.withValues(alpha: 0.85)),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: color,
+          fontSize: 11.5,
+          fontWeight: FontWeight.w900,
+        ),
+      ),
+    );
+  }
+}
+
 class TollLabel extends StatelessWidget {
-  const TollLabel({super.key, required this.route, this.quote});
+  const TollLabel({
+    super.key,
+    required this.route,
+    this.quote,
+    this.vehicleLabel = 'kereta',
+  });
 
   final NavRoute route;
   final Future<double?>? quote;
+  final String vehicleLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -736,7 +880,7 @@ class TollLabel extends StatelessWidget {
         if (amount != null) {
           label = amount == 0
               ? 'Tanpa tol • RM 0.00'
-              : 'Anggaran tol kereta • RM ${amount.toStringAsFixed(2)}';
+              : 'Anggaran tol $vehicleLabel • RM ${amount.toStringAsFixed(2)}';
         } else if (snapshot.connectionState == ConnectionState.waiting) {
           label = 'Menyemak anggaran tol…';
         } else {
@@ -765,6 +909,8 @@ class RoutePreviewCard extends StatelessWidget {
     this.loading = false,
     this.tollQuote,
     this.onChooseRoute,
+    this.onTollTap,
+    this.vehicleLabel = 'kereta',
   });
 
   final NavRoute route;
@@ -779,6 +925,10 @@ class RoutePreviewCard extends StatelessWidget {
   final bool loading;
   final Future<double?>? tollQuote;
   final VoidCallback? onChooseRoute;
+
+  /// Buka pecahan tol & kos trip.
+  final VoidCallback? onTollTap;
+  final String vehicleLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -878,7 +1028,29 @@ class RoutePreviewCard extends StatelessWidget {
             children: [
               Icon(Icons.toll, color: scheme.primary, size: 18),
               const SizedBox(width: 6),
-              Expanded(child: TollLabel(route: route, quote: tollQuote)),
+              Expanded(
+                child: InkWell(
+                  onTap: onTollTap,
+                  borderRadius: BorderRadius.circular(6),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(
+                      children: [
+                        Flexible(
+                          child: TollLabel(
+                            route: route,
+                            quote: tollQuote,
+                            vehicleLabel: vehicleLabel,
+                          ),
+                        ),
+                        if (onTollTap != null)
+                          Icon(Icons.chevron_right,
+                              size: 18, color: scheme.primary),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
               if (onChooseRoute != null)
                 TextButton.icon(
                   onPressed: onChooseRoute,
@@ -964,11 +1136,21 @@ class ManeuverBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final showLanes = step.lanes.any((lane) => lane.valid) && distance < 1800;
     final hasSignText = step.destinations.isNotEmpty;
-    final route = signRoute(step);
+    final route = signRoute(step) ?? routeRef(step);
     final nextStep = next;
 
     final night = Theme.of(context).brightness == Brightness.dark;
-    final accent = night ? const Color(0xFFE7CFFF) : const Color(0xFFB8FFE8);
+    // Warna papan tanda JKR: hijau untuk lebuh raya, biru untuk jalan
+    // persekutuan/negeri. Lebih gelap sedikit pada waktu malam.
+    final expressway = isExpresswayStep(step);
+    final signColors = expressway
+        ? (night
+            ? const [Color(0xFF00582F), Color(0xFF004425)]
+            : const [Color(0xFF00753F), Color(0xFF005C32)])
+        : (night
+            ? const [Color(0xFF0B3F86), Color(0xFF08306A)]
+            : const [Color(0xFF1257B8), Color(0xFF0D47A1)]);
+    const accent = Colors.white;
     final card = Material(
       color: Colors.transparent,
       elevation: 7,
@@ -976,15 +1158,15 @@ class ManeuverBanner extends StatelessWidget {
       borderRadius: BorderRadius.circular(compact ? 16 : 22),
       clipBehavior: Clip.antiAlias,
       child: DecoratedBox(
+        key: ValueKey(expressway ? 'sign-expressway' : 'sign-federal'),
         decoration: BoxDecoration(
           gradient: LinearGradient(
-            colors: night
-                ? const [Color(0xF5221739), Color(0xF5322351)]
-                : const [Color(0xFA17252C), Color(0xFA22363A)],
+            colors: signColors,
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
           ),
-          border: Border.all(color: accent.withValues(alpha: 0.42)),
+          border: Border.all(
+              color: accent.withValues(alpha: 0.75), width: 1.5),
           borderRadius: BorderRadius.circular(compact ? 16 : 22),
         ),
         child: Column(
@@ -1022,13 +1204,14 @@ class ManeuverBanner extends StatelessWidget {
                                 if (step.exitNumber != null)
                                   _Badge(
                                     text: 'EXIT ${step.exitNumber}',
-                                    color: const Color(0xFF394353),
+                                    color: const Color(0xFFFFD500),
+                                    textColor: Colors.black,
                                   ),
                                 if (route != null)
                                   _Badge(
                                       text: route,
-                                      color: const Color(0xFFF5C400),
-                                      textColor: Colors.black),
+                                      color: Colors.white,
+                                      textColor: signColors.last),
                               ],
                             ),
                           ),

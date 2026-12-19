@@ -62,6 +62,8 @@ class NavStep {
     this.destinations = '',
     this.exitNumber,
     this.trafficSignal = false,
+    this.ref = '',
+    this.motorway = false,
   });
 
   /// Jenis gerakan Mapbox: depart, turn, arrive, roundabout, dll.
@@ -97,6 +99,12 @@ class NavStep {
   /// Nombor susur keluar lebuh raya pada papan tanda, contoh "235".
   final String? exitNumber;
   final bool trafficSignal;
+
+  /// Kod jalan selepas gerakan, contoh "E2" atau "FT1" (boleh kosong).
+  final String ref;
+
+  /// Jalan selepas gerakan ialah lebuh raya / jalan bertol.
+  final bool motorway;
 }
 
 /// Insiden di sepanjang laluan (kemalangan, kerja jalan, banjir, dll.).

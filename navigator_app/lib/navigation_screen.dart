@@ -23,6 +23,7 @@ import 'pages.dart';
 import 'puck.dart';
 import 'saved_places.dart';
 import 'toll_api.dart';
+import 'trip_costs.dart';
 import 'v6_ui.dart';
 import 'voice.dart';
 import 'widgets.dart';
@@ -116,6 +117,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
   NavRoute? _route;
   List<NavRoute> _routeOptions = [];
   Map<NavRoute, Future<double?>> _tollQuotes = {};
+  TripCostSettings _tripCosts = const TripCostSettings();
   int _routeRevision = 0;
   List<PlaceResult> _fuelResults = [];
   bool _loadingRoute = false;
@@ -163,6 +165,102 @@ class _NavigationScreenState extends State<NavigationScreen> {
     _keepScreenOn();
     _initLocation();
     _loadWeatherCount();
+    _loadTripCosts();
+  }
+
+  // ---------------------------------------------------------------------
+  // Kos trip: kelas kenderaan tol & minyak
+  // ---------------------------------------------------------------------
+
+  Future<void> _loadTripCosts() async {
+    final loaded = await TripCostSettings.load();
+    if (!mounted) return;
+    final classChanged = loaded.vehicleClass != _tripCosts.vehicleClass;
+    setState(() {
+      _tripCosts = loaded;
+      if (classChanged) _tollQuotes = _quotesFor(_routeOptions);
+    });
+  }
+
+  /// "kereta" untuk Kelas 1, jika tidak "Kelas N".
+  String get _vehicleLabel => _tripCosts.vehicleClass == VehicleClass.kelas1
+      ? 'kereta'
+      : _tripCosts.vehicleClass.label;
+
+  Future<double?> _quote(NavRoute route) => _tollRates.estimate(
+        route,
+        vehicleClass: _tripCosts.vehicleClass.code,
+      );
+
+  Map<NavRoute, Future<double?>> _quotesFor(List<NavRoute> routes) => {
+        for (final r in routes)
+          if (r.hasToll && r.tollPlazas.isNotEmpty) r: _quote(r),
+      };
+
+  void _setTripCosts(TripCostSettings next) {
+    final classChanged = next.vehicleClass != _tripCosts.vehicleClass;
+    setState(() {
+      _tripCosts = next;
+      if (classChanged) _tollQuotes = _quotesFor(_routeOptions);
+    });
+    unawaited(next.save());
+  }
+
+  /// "Pecahan Tol & Kos Trip" bagi [route]. Pulangkan anggaran tol semasa
+  /// (mungkin baharu jika kelas kenderaan ditukar) dan label kenderaan.
+  Future<(Map<NavRoute, Future<double?>>, String)?> _openTripCosts(
+      NavRoute route) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      useSafeArea: true,
+      backgroundColor: V6.bg,
+      builder: (_) => TripCostSheet(
+        route: route,
+        rates: _tollRates,
+        settings: _tripCosts,
+        onSettingsChanged: _setTripCosts,
+      ),
+    );
+    if (!mounted) return null;
+    return (_tollQuotes, _vehicleLabel);
+  }
+
+  /// Kongsi anggaran waktu tiba melalui WhatsApp (atau aplikasi lain).
+  Future<void> _shareEta() async {
+    final route = _route;
+    if (route == null) {
+      _toast('Tiada laluan aktif untuk dikongsi.');
+      return;
+    }
+    final seconds = _navigating ? _remainingDuration : route.duration;
+    final eta = DateTime.now().add(Duration(seconds: seconds.round()));
+    final dest = _destination?.name ?? 'destinasi';
+    final pos = _myPos;
+    final text = StringBuffer('Saya dijangka tiba di $dest kira-kira '
+        '${formatClock(eta)} '
+        '(${formatDuration(seconds)} lagi, '
+        '${formatDistance(_navigating ? _remainingDistance : route.distance)}).');
+    if (pos != null) {
+      text.write(' Lokasi saya sekarang: https://www.google.com/maps/search/'
+          '?api=1&query=${pos.lat.toStringAsFixed(5)},'
+          '${pos.lng.toStringAsFixed(5)}');
+    }
+    final message = Uri.encodeComponent(text.toString());
+    final whatsapp = Uri.parse('whatsapp://send?text=$message');
+    final web = Uri.parse('https://wa.me/?text=$message');
+    try {
+      if (await launchUrl(whatsapp, mode: LaunchMode.externalApplication)) {
+        return;
+      }
+    } catch (_) {
+      // WhatsApp tiada — cuba pautan web di bawah.
+    }
+    try {
+      if (await launchUrl(web, mode: LaunchMode.externalApplication)) return;
+    } catch (_) {}
+    if (mounted) _toast('Tidak dapat membuka WhatsApp.');
   }
 
   /// Bilangan amaran cuaca rasmi aktif (lencana pada jubin Amaran).
@@ -793,7 +891,9 @@ class _NavigationScreenState extends State<NavigationScreen> {
     String? message;
     try {
       results = await _api.search(q,
-          near: _myPos, useGoogle: google && _googleEnabled);
+          near: _myPos,
+          useGoogle: google && _googleEnabled,
+          thorough: google);
       if (results.isEmpty) message = 'Tiada hasil untuk "$q".';
     } on MapboxApiException catch (e) {
       message = e.message;
@@ -908,6 +1008,55 @@ class _NavigationScreenState extends State<NavigationScreen> {
       MaterialPageRoute(builder: (_) => const NearbyPage()),
     );
     if (!mounted || category == null) return;
+    await _searchCategory(category);
+  }
+
+  /// Cip kategori pantas di bawah bar carian.
+  static const _quickCategories = <NearbyCategory>[
+    NearbyCategory.fuel,
+    NearbyCategory('Cas EV', Icons.ev_station_rounded, Color(0xFF66BB6A),
+        'charging_station', 'EV charging'),
+    NearbyCategory('R&R', Icons.coffee_rounded, Color(0xFFFFB74D),
+        'rest_area', 'R&R'),
+    NearbyCategory('Makan', Icons.restaurant_rounded, Color(0xFFFFB300),
+        'restaurant', 'restoran'),
+    NearbyCategory('Surau/Masjid', Icons.mosque_rounded, Color(0xFF43A047),
+        'mosque', 'masjid'),
+    NearbyCategory('Klinik', Icons.medical_services_rounded,
+        Color(0xFFEC407A), 'clinic', 'klinik'),
+    NearbyCategory('Parkir', Icons.local_parking_rounded, Color(0xFF1E88E5),
+        'parking', 'parking'),
+  ];
+
+  Widget _categoryChips() {
+    return SizedBox(
+      height: 40,
+      child: ListView.separated(
+        key: const ValueKey('quick-category-chips'),
+        scrollDirection: Axis.horizontal,
+        itemCount: _quickCategories.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 8),
+        itemBuilder: (context, i) {
+          final c = _quickCategories[i];
+          return ActionChip(
+            avatar: Icon(c.icon, size: 17, color: c.color),
+            label: Text(c.label),
+            backgroundColor: V6.card,
+            side: const BorderSide(color: V6.border),
+            shape: const StadiumBorder(),
+            labelStyle: const TextStyle(
+                color: V6.text, fontWeight: FontWeight.w700),
+            onPressed: () {
+              _searchFocus.unfocus();
+              unawaited(_searchCategory(c));
+            },
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _searchCategory(NearbyCategory category) async {
     if (category.categoryId == NearbyCategory.fuel.categoryId) {
       await _findFuel();
       return;
@@ -1014,7 +1163,12 @@ class _NavigationScreenState extends State<NavigationScreen> {
 
   Future<void> _openTollRates() async {
     await Navigator.of(context).push<void>(
-      MaterialPageRoute(builder: (_) => TollRatePage(rates: _tollRates)),
+      MaterialPageRoute(
+        builder: (_) => TollRatePage(
+          rates: _tollRates,
+          initialClass: _tripCosts.vehicleClass,
+        ),
+      ),
     );
   }
 
@@ -1065,6 +1219,16 @@ class _NavigationScreenState extends State<NavigationScreen> {
               onTap: () => Navigator.of(ctx).pop('alerts'),
             ),
             ListTile(
+              leading: const Icon(Icons.share_rounded),
+              title: const Text('Kongsi ETA (WhatsApp)'),
+              onTap: () => Navigator.of(ctx).pop('share-eta'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.receipt_long_rounded),
+              title: const Text('Kos trip & pecahan tol'),
+              onTap: () => Navigator.of(ctx).pop('trip-costs'),
+            ),
+            ListTile(
               leading: const Icon(Icons.settings),
               title: const Text('Tetapan'),
               onTap: () => Navigator.of(ctx).pop('settings'),
@@ -1089,6 +1253,11 @@ class _NavigationScreenState extends State<NavigationScreen> {
         await _findNearby();
       case 'alerts':
         await _openAlerts();
+      case 'share-eta':
+        await _shareEta();
+      case 'trip-costs':
+        final route = _route;
+        if (route != null) await _openTripCosts(route);
       case 'settings':
         await _openSettings();
       case 'end':
@@ -1222,10 +1391,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
       setState(() {
         _stop = chosen;
         _routeOptions = [candidate];
-        _tollQuotes = {
-          if (candidate.hasToll && candidate.tollPlazas.isNotEmpty)
-            candidate: _tollRates.estimate(candidate),
-        };
+        _tollQuotes = _quotesFor([candidate]);
         _setRoute(candidate);
       });
       _speechPrefix = 'Singgah di ${chosen.name}.';
@@ -1408,11 +1574,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
           : options.first;
       setState(() {
         _routeOptions = options;
-        _tollQuotes = {
-          for (final option in options)
-              if (option.hasToll && option.tollPlazas.isNotEmpty)
-                option: _tollRates.estimate(option),
-        };
+        _tollQuotes = _quotesFor(options);
         _setRoute(route);
       });
       await _showRoute(route, fit: fit);
@@ -1480,6 +1642,8 @@ class _NavigationScreenState extends State<NavigationScreen> {
         options: options,
         selected: _route,
         quotes: _tollQuotes,
+        vehicleLabel: _vehicleLabel,
+        onShowCosts: _openTripCosts,
         destinationName: _destination?.name,
         compareOsm: hybridPoints.length >= 2
             ? () => _hybridRouting.compare(hybridPoints)
@@ -2055,6 +2219,8 @@ class _NavigationScreenState extends State<NavigationScreen> {
     return RoutePreviewCard(
       route: route,
       tollQuote: _tollQuotes[route],
+      vehicleLabel: _vehicleLabel,
+      onTollTap: () => unawaited(_openTripCosts(route)),
       onChooseRoute: _routeOptions.isNotEmpty && !_loadingRoute
           ? _chooseRoute
           : null,
@@ -2360,6 +2526,35 @@ class _NavigationScreenState extends State<NavigationScreen> {
                       ),
                   ],
                 ),
+                const SizedBox(height: 12),
+                const Text('Kelas kenderaan (anggaran tol)'),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    for (final vc in VehicleClass.values)
+                      ChoiceChip(
+                        avatar: Icon(vc.icon, size: 18),
+                        label: Text(vc.label),
+                        tooltip: vc.description,
+                        selected: _tripCosts.vehicleClass == vc,
+                        onSelected: (_) {
+                          _setTripCosts(_tripCosts.copyWith(vehicleClass: vc));
+                          setSheet(() {});
+                        },
+                      ),
+                  ],
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    '${_tripCosts.vehicleClass.description} • Minyak '
+                    '${_tripCosts.litresPer100Km.toStringAsFixed(1)} L/100km × '
+                    'RM${_tripCosts.fuelPriceRm.toStringAsFixed(2)}/L',
+                    style: Theme.of(ctx).textTheme.bodySmall,
+                  ),
+                ),
                 const SizedBox(height: 8),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
@@ -2527,11 +2722,12 @@ class _NavigationScreenState extends State<NavigationScreen> {
         ),
         if (searchingPage) ...[
           const SizedBox(height: 9),
-          const Padding(
-            padding: EdgeInsets.only(left: 6),
+          Padding(
+            padding: const EdgeInsets.only(left: 6),
             child: Text(
-              'Carian gabungan Mapbox + OpenStreetMap (Photon)',
-              style: TextStyle(
+              'Menaip: Mapbox + OpenStreetMap. Tekan Cari: + Nominatim'
+              '${_googleEnabled ? ' + Google' : ''}',
+              style: const TextStyle(
                 color: Color(0xFFB3D5ED),
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
@@ -2539,6 +2735,8 @@ class _NavigationScreenState extends State<NavigationScreen> {
             ),
           ),
           const SizedBox(height: 12),
+          _categoryChips(),
+          const SizedBox(height: 10),
           Wrap(
             spacing: 8,
             runSpacing: 6,

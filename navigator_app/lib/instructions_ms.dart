@@ -291,6 +291,20 @@ String? signRoute(NavStep step) {
   return code.isEmpty ? null : code;
 }
 
+/// Kod jalan daripada data laluan, contoh "E1" daripada "E1; AH2".
+String? routeRef(NavStep step) {
+  final first = step.ref.split(RegExp(r'[;,]')).first.trim();
+  return first.isEmpty ? null : first;
+}
+
+/// Papan tanda lebuh raya (hijau JKR) berbanding jalan persekutuan/negeri
+/// (biru). Lebuh raya dikenal pasti melalui kelas jalan atau kod "E…".
+bool isExpresswayStep(NavStep step) {
+  if (step.motorway) return true;
+  final code = (signRoute(step) ?? routeRef(step) ?? '').toUpperCase();
+  return RegExp(r'^E\d').hasMatch(code);
+}
+
 /// Waktu 12 jam: (4:25, PTG)
 (String, String) formatClock12(DateTime t) {
   final h12 = t.hour % 12 == 0 ? 12 : t.hour % 12;
