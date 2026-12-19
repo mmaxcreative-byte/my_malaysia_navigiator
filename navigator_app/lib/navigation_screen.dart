@@ -14,6 +14,7 @@ import 'app_theme.dart';
 import 'config.dart';
 import 'driving_camera.dart';
 import 'geo_utils.dart';
+import 'google_key_store.dart';
 import 'hybrid_routing_api.dart';
 import 'instructions_ms.dart';
 import 'mapbox_api.dart';
@@ -166,6 +167,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
     _initLocation();
     _loadWeatherCount();
     _loadTripCosts();
+    _loadGoogleKey();
   }
 
   // ---------------------------------------------------------------------
@@ -876,7 +878,121 @@ class _NavigationScreenState extends State<NavigationScreen> {
   }
 
   /// Kunci Google Places ada dalam build ini.
-  bool get _googleEnabled => kGooglePlacesKey.isNotEmpty;
+  bool get _googleEnabled => _api.googlePlacesKey.isNotEmpty;
+
+  /// Kunci dari GitHub secret (semasa bina) diutamakan; jika tiada, guna
+  /// kunci yang ditampal pengguna di Tetapan.
+  Future<void> _loadGoogleKey() async {
+    if (kGooglePlacesKey.isNotEmpty) return;
+    final key = await GoogleKeyStore.load();
+    if (!mounted || key.isEmpty) return;
+    setState(() => _api.googlePlacesKey = key);
+  }
+
+  /// Dialog tampal / uji / padam kunci Google Places.
+  Future<void> _editGoogleKey() async {
+    final controller = TextEditingController();
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        String? message;
+        var busy = false;
+        return StatefulBuilder(
+          builder: (ctx, setDialog) {
+            Future<void> testAndSave() async {
+              final key = controller.text.trim();
+              if (!GoogleKeyStore.looksValid(key)) {
+                setDialog(() => message =
+                    'Kunci mesti bermula "AIza" dan 39 aksara panjang.');
+                return;
+              }
+              setDialog(() {
+                busy = true;
+                message = 'Menguji kunci dengan Google…';
+              });
+              final error = await _api.checkGoogleKey(key);
+              if (error != null) {
+                setDialog(() {
+                  busy = false;
+                  message = error;
+                });
+                return;
+              }
+              await GoogleKeyStore.save(key);
+              if (!mounted) return;
+              setState(() => _api.googlePlacesKey = key);
+              if (ctx.mounted) Navigator.pop(ctx, true);
+            }
+
+            return AlertDialog(
+              title: const Text('Kunci Google Places'),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _googleEnabled
+                          ? 'Aktif: ${GoogleKeyStore.masked(_api.googlePlacesKey)}'
+                          : 'Belum disambung.',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Tampal kunci API dari Google Cloud (APIs & Services → '
+                      'Credentials). Kunci disimpan dalam telefon ini sahaja.',
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      key: const ValueKey('google-key-field'),
+                      controller: controller,
+                      enabled: !busy,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      decoration: const InputDecoration(
+                        labelText: 'Kunci API (AIza…)',
+                      ),
+                    ),
+                    if (message != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: Text(message!),
+                      ),
+                  ],
+                ),
+              ),
+              actions: [
+                if (_googleEnabled && kGooglePlacesKey.isEmpty)
+                  TextButton(
+                    onPressed: busy
+                        ? null
+                        : () async {
+                            await GoogleKeyStore.clear();
+                            if (!mounted) return;
+                            setState(() => _api.googlePlacesKey = '');
+                            if (ctx.mounted) Navigator.pop(ctx, false);
+                          },
+                    child: const Text('Padam kunci'),
+                  ),
+                TextButton(
+                  onPressed: busy ? null : () => Navigator.pop(ctx),
+                  child: const Text('Batal'),
+                ),
+                FilledButton(
+                  onPressed: busy ? null : testAndSave,
+                  child: const Text('Uji & simpan'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+    if (!mounted || saved == null) return;
+    _toast(saved
+        ? 'Google Places disambung. Tekan Cari untuk carian Google.'
+        : 'Kunci Google Places dipadam.');
+  }
 
   /// [google] true hanya bila pengguna sendiri meminta carian (tekan Cari,
   /// cadangan, atau "Cari dengan Google"). Semasa menaip, Google tidak
@@ -2525,6 +2641,29 @@ class _NavigationScreenState extends State<NavigationScreen> {
                         },
                       ),
                   ],
+                ),
+                ListTile(
+                  key: const ValueKey('google-key-setting'),
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(
+                    Icons.travel_explore_rounded,
+                    color: _googleEnabled ? Colors.green : null,
+                  ),
+                  title: const Text('Carian Google Places'),
+                  subtitle: Text(
+                    kGooglePlacesKey.isNotEmpty
+                        ? 'Aktif (dari GitHub secret)'
+                        : _googleEnabled
+                            ? 'Aktif: ${GoogleKeyStore.masked(_api.googlePlacesKey)}'
+                            : 'Belum disambung — tekan untuk tampal kunci',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: kGooglePlacesKey.isNotEmpty
+                      ? null
+                      : () async {
+                          await _editGoogleKey();
+                          setSheet(() {});
+                        },
                 ),
                 const SizedBox(height: 12),
                 const Text('Kelas kenderaan (anggaran tol)'),

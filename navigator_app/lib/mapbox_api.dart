@@ -21,7 +21,8 @@ class MapboxApi {
   final String token;
 
   /// Kunci Google Places API (kosong = tidak digunakan).
-  final String googlePlacesKey;
+  /// Boleh ditukar semasa apps berjalan (kunci ditampal di Tetapan).
+  String googlePlacesKey;
 
   /// Kawasan Malaysia untuk carian OpenStreetMap (minLon,minLat,maxLon,maxLat).
   static const String _malaysiaBbox = '99.6,0.8,119.3,7.4';
@@ -365,11 +366,67 @@ class MapboxApi {
 
   /// Carian Google Places API (New) — hanya jika kunci diberi.
   Future<List<PlaceResult>> _google(String query, {LatLng? near}) async {
+    final (status, text) =
+        await _googleRequest(googlePlacesKey, query, near: near);
+    if (status != 200) return [];
+    final decoded = jsonDecode(text);
+    return decoded is Map<String, dynamic> ? parseGooglePlaces(decoded) : [];
+  }
+
+  /// Uji [key] dengan satu carian kecil. null = berjaya; jika tidak,
+  /// mesej ralat dalam Bahasa Melayu.
+  Future<String?> checkGoogleKey(String key) async {
+    try {
+      final (status, text) =
+          await _googleRequest(key.trim(), 'Masjid Putrajaya', pageSize: 1);
+      return status == 200 ? null : googleErrorMessage(status, text);
+    } on TimeoutException {
+      return 'Google tidak menjawab. Semak sambungan internet.';
+    } on SocketException {
+      return 'Tiada sambungan internet.';
+    } catch (_) {
+      return 'Tidak dapat menghubungi Google.';
+    }
+  }
+
+  /// Terangkan ralat Google Places dengan bahasa mudah.
+  static String googleErrorMessage(int status, String body) {
+    final b = body.toLowerCase();
+    if (b.contains('api_key_invalid') || b.contains('api key not valid')) {
+      return 'Kunci tidak sah. Salin semula kunci penuh (bermula AIza).';
+    }
+    if (b.contains('has not been used') ||
+        b.contains('is disabled') ||
+        b.contains('service_disabled')) {
+      return 'Places API (New) belum diaktifkan dalam projek Google Cloud.';
+    }
+    if (b.contains('billing')) {
+      return 'Billing belum diaktifkan dalam projek Google Cloud.';
+    }
+    if (b.contains('api_key_service_blocked') ||
+        b.contains('blocked') ||
+        b.contains('referer') ||
+        b.contains('android client')) {
+      return 'Kunci disekat oleh sekatan API/aplikasi. Benarkan '
+          '"Places API (New)" dan jangan hadkan kepada aplikasi Android.';
+    }
+    if (status == 429 || b.contains('quota') || b.contains('exhausted')) {
+      return 'Had kuota harian dicapai. Cuba lagi esok.';
+    }
+    return 'Google menolak permintaan (kod $status).';
+  }
+
+  Future<(int, String)> _googleRequest(
+    String key,
+    String query, {
+    LatLng? near,
+    int pageSize = 10,
+  }) async {
     final body = <String, Object>{
       'textQuery': query,
       'regionCode': 'MY',
       'languageCode': 'ms',
-      'pageSize': 10,
+      'pageSize': pageSize,
       if (near != null)
         'locationBias': {
           'circle': {
@@ -385,7 +442,7 @@ class MapboxApi {
           Uri.https('places.googleapis.com', '/v1/places:searchText'));
       request.headers
         ..contentType = ContentType.json
-        ..set('X-Goog-Api-Key', googlePlacesKey)
+        ..set('X-Goog-Api-Key', key)
         ..set('X-Goog-FieldMask',
             'places.displayName,places.formattedAddress,places.location');
       request.write(jsonEncode(body));
@@ -395,9 +452,7 @@ class MapboxApi {
           .transform(utf8.decoder)
           .join()
           .timeout(const Duration(seconds: 12));
-      if (response.statusCode != 200) return [];
-      final decoded = jsonDecode(text);
-      return decoded is Map<String, dynamic> ? parseGooglePlaces(decoded) : [];
+      return (response.statusCode, text);
     } finally {
       client.close(force: true);
     }
