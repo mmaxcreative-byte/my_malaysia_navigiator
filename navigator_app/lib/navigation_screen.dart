@@ -1005,12 +1005,19 @@ class _NavigationScreenState extends State<NavigationScreen> {
     final revision = _searchRevision;
     List<PlaceResult> results = [];
     String? message;
+    final askedGoogle = google && _googleEnabled;
     try {
       results = await _api.search(q,
           near: _myPos,
-          useGoogle: google && _googleEnabled,
+          useGoogle: askedGoogle,
           thorough: google);
       if (results.isEmpty) message = 'Tiada hasil untuk "$q".';
+      final googleError = askedGoogle ? _api.lastGoogleError : null;
+      if (googleError != null && mounted && revision == _searchRevision) {
+        _toast('Carian Google gagal: $googleError');
+      } else if (askedGoogle && results.isEmpty) {
+        message = 'Tiada hasil untuk "$q", termasuk dari Google.';
+      }
     } on MapboxApiException catch (e) {
       message = e.message;
     } catch (_) {
@@ -3012,7 +3019,9 @@ class _NavigationScreenState extends State<NavigationScreen> {
                               ),
                             ),
                             subtitle: Text(
-                              r.address,
+                              r.source.isEmpty
+                                  ? r.address
+                                  : '${r.source} • ${r.address}',
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                             ),

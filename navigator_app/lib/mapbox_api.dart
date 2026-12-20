@@ -24,6 +24,10 @@ class MapboxApi {
   /// Boleh ditukar semasa apps berjalan (kunci ditampal di Tetapan).
   String googlePlacesKey;
 
+  /// Keputusan panggilan Google terakhir (untuk dipaparkan kepada pengguna).
+  String? lastGoogleError;
+  int lastGoogleCount = 0;
+
   /// Kawasan Malaysia untuk carian OpenStreetMap (minLon,minLat,maxLon,maxLat).
   static const String _malaysiaBbox = '99.6,0.8,119.3,7.4';
 
@@ -64,9 +68,16 @@ class MapboxApi {
     // Tiga sumber serentak: Google Places (jika ada kunci), Mapbox dan
     // OpenStreetMap. Sumber yang gagal diabaikan.
     final withGoogle = useGoogle && googlePlacesKey.isNotEmpty;
+    lastGoogleError = null;
+    lastGoogleCount = 0;
     final batches = await Future.wait([
       if (withGoogle)
-        _google(query, near: near).catchError((Object _) => <PlaceResult>[]),
+        _google(query, near: near).catchError((Object e) {
+          lastGoogleError = e is TimeoutException
+              ? 'Google tidak menjawab (internet perlahan?).'
+              : 'Tidak dapat menghubungi Google.';
+          return <PlaceResult>[];
+        }),
       _forward(query, near: near).catchError((Object _) => <PlaceResult>[]),
       if (near != null)
         _forward(query).catchError((Object _) => <PlaceResult>[]),
@@ -368,9 +379,15 @@ class MapboxApi {
   Future<List<PlaceResult>> _google(String query, {LatLng? near}) async {
     final (status, text) =
         await _googleRequest(googlePlacesKey, query, near: near);
-    if (status != 200) return [];
+    if (status != 200) {
+      lastGoogleError = googleErrorMessage(status, text);
+      return [];
+    }
     final decoded = jsonDecode(text);
-    return decoded is Map<String, dynamic> ? parseGooglePlaces(decoded) : [];
+    final list =
+        decoded is Map<String, dynamic> ? parseGooglePlaces(decoded) : <PlaceResult>[];
+    lastGoogleCount = list.length;
+    return list;
   }
 
   /// Uji [key] dengan satu carian kecil. null = berjaya; jika tidak,
@@ -483,6 +500,7 @@ class MapboxApi {
           (loc['latitude'] as num).toDouble(),
           (loc['longitude'] as num).toDouble(),
         ),
+        source: 'Google',
       ));
     }
     return out;

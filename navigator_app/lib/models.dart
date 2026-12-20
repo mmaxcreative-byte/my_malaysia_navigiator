@@ -15,11 +15,15 @@ class PlaceResult {
     required this.address,
     required this.location,
     this.brand,
+    this.source = '',
   });
 
   final String name;
   final String address;
   final LatLng location;
+
+  /// Sumber hasil carian, contoh "Google" (kosong jika tidak penting).
+  final String source;
 
   /// Jenama (contoh: Petronas, Shell) — untuk stesen minyak.
   final String? brand;

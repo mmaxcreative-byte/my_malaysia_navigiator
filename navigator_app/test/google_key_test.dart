@@ -43,4 +43,18 @@ void main() {
     expect(MapboxApi.googleErrorMessage(429, '{}'), contains('kuota'));
     expect(MapboxApi.googleErrorMessage(500, ''), contains('500'));
   });
+
+  test('hasil Google ditanda sumbernya', () {
+    final list = MapboxApi.parseGooglePlaces({
+      'places': [
+        {
+          'displayName': {'text': 'Bank Islam Putra Heights'},
+          'formattedAddress': 'Jalan Putra Mahkota 7/7A, Putra Heights',
+          'location': {'latitude': 2.99, 'longitude': 101.57},
+        },
+      ],
+    });
+    expect(list.single.source, 'Google');
+    expect(list.single.name, 'Bank Islam Putra Heights');
+  });
 }
